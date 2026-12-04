@@ -1,0 +1,466 @@
+// Integration tests: the plugins installed on this machine, the helper
+// processes and offline rendering. No audio device needed.
+#include "TestHelpers.h"
+#include "HostEngine.h"
+#include "PluginScanner.h"
+
+using namespace juce;
+
+namespace
+{
+    HostEngine::Options offline (const File& dir)
+    {
+        HostEngine::Options o;
+        o.dataDir = dir;
+        o.openAudioDevice = false;
+        return o;
+    }
+
+    // Renders this much audio offline and returns its peak level
+    float renderSeconds (HostEngine& engine, double seconds, int blockSize = 512)
+    {
+        engine.meter.peak = 0.0f;
+        AudioBuffer<float> buffer (2, blockSize);
+        const int blocks = (int) std::ceil (seconds * engine.getOptions().offlineSampleRate / blockSize);
+        for (int i = 0; i < blocks; ++i)
+        {
+            buffer.clear();
+            engine.renderOffline (buffer);
+        }
+        return engine.meter.peak.load();
+    }
+
+    bool waitForLoads (HostEngine& engine, int timeoutMs = 20000)
+    {
+        return testutil::pumpUntil ([&] { return ! engine.isAnySlotLoading(); }, timeoutMs);
+    }
+
+    bool waitForScan (HostEngine& engine, int timeoutMs, testutil::PumpStats* stats = nullptr)
+    {
+        return testutil::pumpUntil ([&] { return ! engine.isScanning(); }, timeoutMs, stats);
+    }
+
+    AudioPluginFormat* findFormat (AudioPluginFormatManager& formats, const String& name)
+    {
+        for (auto* f : formats.getFormats())
+            if (f->getName() == name)
+                return f;
+        return nullptr;
+    }
+
+    const File fixtureDir { MINIHOST_FIXTURE_DIR };
+}
+
+class IntegrationTests final : public UnitTest
+{
+public:
+    IntegrationTests() : UnitTest ("Integration", "integration") {}
+
+    void runTest() override
+    {
+        const auto scanDir = testutil::freshDir ("scanned");
+        PluginValidator::perPluginTimeoutMs = 5000; // the hanging fixture costs one timeout per scan
+
+        //==========================================================================
+        beginTest ("the scanner survives a plugin that crashes when loaded");
+        {
+            AudioPluginFormatManager formats;
+            addDefaultFormatsToManager (formats);
+            const auto bundle = fixtureDir.getChildFile ("CrashTest.vst3");
+            expect (bundle.isDirectory(), "fixture built: " + bundle.getFullPathName());
+
+            PluginFileScanner scanner;
+            OwnedArray<PluginDescription> found;
+            const auto start = Time::getMillisecondCounter();
+            expect (! scanner.findPluginTypesFor (*findFormat (formats, "VST3"), found, bundle.getFullPathName()),
+                    "reported as failed");
+            expectEquals (found.size(), 0);
+            expect (Time::getMillisecondCounter() - start < 10000, "noticed quickly");
+        }
+
+        beginTest ("the scanner kills a plugin that hangs when loaded, and moves on");
+        {
+            AudioPluginFormatManager formats;
+            addDefaultFormatsToManager (formats);
+            PluginFileScanner::timeoutMs = 3000;
+            PluginFileScanner scanner;
+            OwnedArray<PluginDescription> found;
+            const auto start = Time::getMillisecondCounter();
+            const bool ok = scanner.findPluginTypesFor (*findFormat (formats, "VST3"), found,
+                                                        fixtureDir.getChildFile ("HangTest.vst3").getFullPathName());
+            const auto took = (int) (Time::getMillisecondCounter() - start);
+            PluginFileScanner::timeoutMs = 30000;
+            expect (! ok, "reported as failed");
+            expect (took >= 2900 && took < 8000, "gave up after about 3 s (took " + String (took) + " ms)");
+        }
+
+        beginTest ("a background scan blacklists those plugins and keeps the UI responsive");
+        {
+            PluginFileScanner::timeoutMs = 3000;
+            HostEngine engine (offline (testutil::freshDir ("scan-fixtures")));
+            testutil::PumpStats stats;
+            engine.startScan (FileSearchPath (fixtureDir.getFullPathName()));
+            expect (waitForScan (engine, 60000, &stats), "scan finished");
+            PluginFileScanner::timeoutMs = 30000;
+
+            const auto blacklisted = engine.knownPlugins.getBlacklistedFiles().joinIntoString ("|");
+            expect (blacklisted.contains ("CrashTest.vst3"), "crashing plugin blacklisted: " + blacklisted);
+            expect (blacklisted.contains ("HangTest.vst3"), "hanging plugin blacklisted: " + blacklisted);
+            expectEquals (engine.knownPlugins.getNumTypes(), 0);
+            expect (stats.maxGapMs < 500, "longest UI message " + String (stats.maxGapMs) + " ms");
+            expect (engine.getScanStatus().contains ("2 files failed"), engine.getScanStatus());
+        }
+
+        beginTest ("quitting while a hanging plugin is being scanned doesn't wait for its timeout");
+        {
+            auto engine = std::make_unique<HostEngine> (offline (testutil::freshDir ("scan-quit")));
+            engine->startScan (FileSearchPath (fixtureDir.getFullPathName())); // the helper timeout is 30 s here
+            expect (testutil::pumpUntil ([&] { return engine->getScanStatus().contains ("HangTest"); }, 10000),
+                    "scan reached the hanging plugin");
+            testutil::pumpFor (500); // its helper is running and stuck
+
+            const auto start = Time::getMillisecondCounter();
+            engine.reset();
+            const auto took = (int) (Time::getMillisecondCounter() - start);
+            expect (took < 3000, "shutting down took " + String (took) + " ms");
+        }
+
+        //==========================================================================
+        beginTest ("a full scan of this machine finds plugins, rejects the broken fixtures and saves at once");
+        int expectedUsable = 0;
+        {
+            HostEngine engine (offline (scanDir));
+            testutil::PumpStats stats;
+            const auto start = Time::getMillisecondCounter();
+            engine.startScan();
+            expect (waitForScan (engine, 600000, &stats), "scan finished");
+
+            int synths = 0, effects = 0;
+            for (auto& d : engine.knownPlugins.getTypes())
+                ++(d.isInstrument ? synths : effects);
+            expectedUsable = synths + effects;
+
+            logMessage ("    " + String ((Time::getMillisecondCounter() - start) / 1000.0, 1) + " s: " + String (synths)
+                        + " synths, " + String (effects) + " effects. " + engine.getScanStatus());
+            expect (synths > 0, "a synth was found (dpf-plugins provides Nekobi and Kars)");
+            expect (effects > 0, "an effect was found");
+            expect (stats.maxGapMs < 500, "longest UI message " + String (stats.maxGapMs) + " ms");
+
+            // Saved before the scan reported finished, not later
+            const auto saved = XmlDocument::parse (scanDir.getChildFile ("settings.xml"));
+            expect (saved != nullptr && saved->toString().contains ("rejectedPlugins"), "plugin list and rejections saved");
+
+            auto reasonFor = [&] (const String& pluginName)
+            {
+                for (auto& r : engine.getRejected().getAll())
+                    if (r.name == pluginName)
+                        return r.reason;
+                return String();
+            };
+            expect (reasonFor ("MiniHost Test Crash").startsWith ("crashed"), "crash fixture: " + reasonFor ("MiniHost Test Crash"));
+            expect (reasonFor ("MiniHost Test Hang").startsWith ("hung"), "hang fixture: " + reasonFor ("MiniHost Test Hang"));
+            expect (reasonFor ("MiniHost Test NaN").startsWith ("nan"), "NaN fixture: " + reasonFor ("MiniHost Test NaN"));
+            for (auto& d : engine.knownPlugins.getTypes())
+                expect (! d.name.startsWith ("MiniHost Test"), "broken fixture offered: " + d.name);
+
+            for (auto& r : engine.getRejected().getAll())
+                logMessage ("    rejected " + r.format + " '" + r.name + "': " + r.reason);
+        }
+
+        beginTest ("the plugin list and rejections are there after a restart, without scanning");
+        {
+            HostEngine engine (offline (scanDir));
+            expectEquals (engine.knownPlugins.getNumTypes(), expectedUsable);
+            expect (engine.getRejected().size() >= 3);
+        }
+
+        beginTest ("a rescan doesn't test rejected plugins again, until the rejected list is cleared");
+        {
+            HostEngine engine (offline (scanDir));
+            const int rejectedBefore = engine.getRejected().size();
+
+            const auto start = Time::getMillisecondCounter();
+            engine.startScan();
+            expect (waitForScan (engine, 300000), "rescan finished");
+            const auto took = (int) (Time::getMillisecondCounter() - start);
+            expectEquals (engine.getRejected().size(), rejectedBefore);
+            expectEquals (engine.knownPlugins.getNumTypes(), expectedUsable);
+            expect (took < 30000, "rescan took " + String (took) + " ms");
+
+            engine.clearRejected();
+            expectEquals (engine.getRejected().size(), 0);
+            engine.startScan();
+            expect (waitForScan (engine, 300000), "scan after clearing finished");
+            expect (engine.getRejected().size() >= 3, "fixtures rejected again: " + String (engine.getRejected().size()));
+        }
+
+        beginTest ("testing plugins in parallel gives the same verdicts as one helper at a time");
+        {
+            HostEngine engine (offline (scanDir));
+            Array<PluginDescription> sample;
+            for (auto& d : engine.knownPlugins.getTypes())
+                if (sample.size() < 16)
+                    sample.add (d);
+
+            if (auto* lv2 = findFormat (engine.formatManager, "LV2"))
+            {
+                for (auto uri : { "urn:minihost:test:crash", "urn:minihost:test:hang", "urn:minihost:test:nan" })
+                {
+                    OwnedArray<PluginDescription> found;
+                    lv2->findAllTypesForFile (found, uri);
+                    for (auto* d : found)
+                        sample.add (*d);
+                }
+            }
+            expectEquals (sample.size(), 19, "16 plugins and 3 broken fixtures");
+
+            auto runWith = [&] (int helpers, int& milliseconds)
+            {
+                PluginValidator::numHelpers = helpers;
+                const auto start = Time::getMillisecondCounter();
+                auto outcomes = PluginValidator::validate (sample, [] { return false; }, {});
+                milliseconds = (int) (Time::getMillisecondCounter() - start);
+                PluginValidator::numHelpers = 0;
+                return outcomes;
+            };
+
+            int oneMs = 0, fourMs = 0;
+            const auto one = runWith (1, oneMs);
+            const auto four = runWith (4, fourMs);
+            logMessage ("    1 helper: " + String (oneMs) + " ms, 4 helpers: " + String (fourMs) + " ms");
+
+            expectEquals ((int) four.size(), sample.size(), "every plugin got a verdict");
+            for (auto& d : sample)
+            {
+                const auto id = d.createIdentifierString();
+                const auto a = one.count (id) ? one.at (id).status : String ("missing");
+                const auto b = four.count (id) ? four.at (id).status : String ("missing");
+                expectEquals (b, a, d.name);
+            }
+            expect (fourMs < oneMs, "parallel was faster");
+        }
+
+        //==========================================================================
+        beginTest ("every usable plugin loads, plays half a second and unloads, with no invalid output");
+        {
+            HostEngine engine (offline (scanDir));
+            const auto synth = testutil::pickPlugin (engine.knownPlugins, true, testutil::preferredSynths());
+            int tested = 0;
+
+            for (auto& d : engine.knownPlugins.getTypes())
+            {
+                const int slot = d.isInstrument ? 0 : 1;
+                mlog::setActivity ("integration test: " + d.name);
+
+                if (! d.isInstrument && synth && engine.isSlotEmpty (0))
+                {
+                    engine.loadPlugin (0, *synth);
+                    waitForLoads (engine);
+                }
+
+                engine.loadPlugin (slot, d);
+                expect (waitForLoads (engine), d.name + " finished loading");
+                expect (! engine.isSlotEmpty (slot), d.name + " loaded: " + engine.getSlotProblem (slot));
+                if (engine.isSlotEmpty (slot))
+                    continue;
+
+                engine.meter.nonFiniteSamples = 0;
+                engine.meter.peakEver = 0.0f;
+                engine.sequencer().playing = true;
+                renderSeconds (engine, 0.5);
+                engine.sequencer().playing = false;
+                renderSeconds (engine, 0.05);
+
+                expectEquals ((int) engine.meter.nonFiniteSamples.load(), 0, d.name + ": invalid samples reached the output");
+                if (const auto bad = engine.getBadSampleCount (slot); bad > 0)
+                    logMessage ("    " + d.name + " produced " + String ((int64) bad) + " invalid samples; its guard silenced them");
+
+                if (d.isInstrument)
+                    expect (engine.meter.peakEver.load() > 0.0f || d.name.containsIgnoreCase ("geonkick"),
+                            d.name + " made a sound");
+
+                engine.clearSlot (slot);
+                ++tested;
+            }
+
+            logMessage ("    " + String (tested) + " plugins tested");
+            expect (tested > 0);
+        }
+
+        //==========================================================================
+        beginTest ("a plugin that outputs NaN is contained in its slot and reported");
+        {
+            const auto dir = testutil::freshDir ("nan-chain");
+            scanDir.getChildFile ("settings.xml").copyFileTo (dir.getChildFile ("settings.xml"));
+            HostEngine engine (offline (dir));
+            const auto synth = testutil::pickPlugin (engine.knownPlugins, true, testutil::preferredSynths());
+            const auto delay = testutil::pickPlugin (engine.knownPlugins, false, { "ZamDelay" });
+
+            OwnedArray<PluginDescription> found;
+            if (auto* lv2 = findFormat (engine.formatManager, "LV2"))
+                lv2->findAllTypesForFile (found, "urn:minihost:test:nan");
+
+            expect (synth && delay && found.size() == 1, "Nekobi, ZamDelay and the NaN fixture are available");
+            if (synth && delay && found.size() == 1)
+            {
+                engine.loadPlugin (0, *synth);
+                engine.loadPlugin (1, *found[0]);
+                engine.loadPlugin (2, *delay);
+                expect (waitForLoads (engine));
+
+                engine.sequencer().playing = true;
+                renderSeconds (engine, 1.0);
+                testutil::pumpFor (1200);
+                expectEquals ((int) engine.meter.nonFiniteSamples.load(), 0, "no NaN reached the output");
+                expect (engine.getSlotProblem (1).contains ("invalid samples"), "FX 1 reports: " + engine.getSlotProblem (1));
+                expect (engine.getLastError().contains ("MiniHost Test NaN"), engine.getLastError());
+
+                engine.clearSlot (1);
+                expect (renderSeconds (engine, 1.0) > 0.001f, "the delay after it still works once it's removed");
+            }
+        }
+
+        //==========================================================================
+        beginTest ("a synth and five effects play three seconds of the sequencer");
+        {
+            HostEngine engine (offline (scanDir));
+            const auto synth = testutil::pickPlugin (engine.knownPlugins, true, testutil::preferredSynths());
+            expect (synth.has_value(), "a synth is available");
+            if (! synth)
+                return;
+
+            engine.loadPlugin (0, *synth);
+            StringArray chain { synth->name };
+            int slot = 1;
+            for (auto& effectName : testutil::preferredEffects())
+            {
+                if (auto fx = testutil::pickPlugin (engine.knownPlugins, false, { effectName }, false); fx && slot < 6)
+                {
+                    engine.loadPlugin (slot++, *fx);
+                    chain.add (fx->name);
+                }
+            }
+            while (slot < 6)
+            {
+                auto fx = testutil::pickPlugin (engine.knownPlugins, false, {});
+                if (! fx)
+                    break;
+                engine.loadPlugin (slot++, *fx);
+                chain.add (fx->name);
+            }
+
+            expect (waitForLoads (engine), "all loaded");
+            logMessage ("    " + chain.joinIntoString (" -> "));
+            for (int i = 0; i < slot; ++i)
+                expect (! engine.isSlotEmpty (i), "slot " + String (i) + " loaded");
+
+            auto& seq = engine.sequencer();
+            for (auto& step : seq.steps) { step.on = true; step.velocity = 110; }
+            const auto notesBefore = seq.notesSent.load();
+            seq.playing = true;
+            const float peak = renderSeconds (engine, 3.0);
+            const auto notes = (int) (seq.notesSent.load() - notesBefore);
+            logMessage ("    peak " + String (Decibels::gainToDecibels (peak), 1) + " dB, " + String (notes) + " notes");
+
+            // 3 s rounds up to whole 512-sample blocks; a note every 6000 samples from sample 0
+            const int samples = (int) std::ceil (3.0 * 48000.0 / 512.0) * 512;
+            expectEquals (notes, (samples - 1) / 6000 + 1);
+            expect (peak > 0.001f, "audible (peak " + String (peak) + ")");
+            expect (peak < 4.0f, "no runaway gain");
+            expectEquals ((int) engine.meter.nonFiniteSamples.load(), 0);
+
+            for (int i = 1; i < slot; ++i) engine.setBypassed (i, true);
+            expect (renderSeconds (engine, 1.0) > 0.001f, "audible with every effect bypassed");
+            for (int i = 1; i < slot; ++i) engine.setBypassed (i, false);
+
+            engine.saveSession();
+
+            seq.playing = false;
+            engine.clearSlot (0);
+            renderSeconds (engine, 0.1);
+            expectEquals (renderSeconds (engine, 0.5), 0.0f, "silent without a synth");
+            expectEquals (engine.getNumConnections(), 0);
+        }
+
+        beginTest ("the saved chain comes back after a restart, and plays");
+        {
+            HostEngine engine (offline (scanDir));
+            engine.restoreSession();
+            expect (waitForLoads (engine), "restored plugins loaded");
+
+            int slotsInFile = 0;
+            if (const auto xml = XmlDocument::parse (scanDir.getChildFile ("session.xml")))
+            {
+                for (auto* e : xml->getChildWithTagNameIterator ("Slot"))
+                {
+                    ++slotsInFile;
+                    const int slot = e->getIntAttribute ("index");
+                    const auto* plugin = e->getChildByName ("PLUGIN");
+                    expect (plugin != nullptr && engine.getSlotName (slot) == plugin->getStringAttribute ("name"),
+                            "slot " + String (slot) + " is " + engine.getSlotName (slot));
+                }
+            }
+            expect (slotsInFile >= 2, "the session had a synth and effects");
+
+            engine.sequencer().playing = true;
+            expect (renderSeconds (engine, 1.0) > 0.001f, "audible");
+        }
+
+        beginTest ("a session from an older version, with the .so path inside the VST3 bundle, still loads");
+        {
+            const auto dir = testutil::freshDir ("old-session");
+            scanDir.getChildFile ("settings.xml").copyFileTo (dir.getChildFile ("settings.xml"));
+            HostEngine probe (offline (dir));
+            const auto synth = testutil::pickPlugin (probe.knownPlugins, true, testutil::preferredSynths());
+            expect (synth && synth->pluginFormatName == "VST3", "a VST3 synth is available");
+
+            if (synth && synth->pluginFormatName == "VST3")
+            {
+                const File bundle (synth->fileOrIdentifier);
+                auto old = *synth;
+                old.fileOrIdentifier = bundle.getChildFile ("Contents/x86_64-linux/" + bundle.getFileNameWithoutExtension() + ".so")
+                                           .getFullPathName();
+
+                XmlElement session ("MiniHostSession");
+                auto* slot = session.createNewChildElement ("Slot");
+                slot->setAttribute ("index", 0);
+                slot->addChildElement (old.createXml().release());
+                session.writeTo (dir.getChildFile ("session.xml"));
+
+                HostEngine engine (offline (dir));
+                engine.restoreSession();
+                expect (waitForLoads (engine));
+                expectEquals (engine.getSlotName (0), synth->name, engine.getLastError());
+            }
+        }
+
+        beginTest ("loading and clearing a slot quickly ends with the last request");
+        {
+            HostEngine engine (offline (scanDir));
+            const auto synth = testutil::pickPlugin (engine.knownPlugins, true, testutil::preferredSynths());
+            const auto fx = testutil::pickPlugin (engine.knownPlugins, false, testutil::preferredEffects());
+            expect (synth && fx);
+
+            if (synth && fx)
+            {
+                for (int i = 0; i < 10; ++i)
+                {
+                    engine.loadPlugin (1, *fx);
+                    if (i % 3 == 0)
+                        engine.clearSlot (1);
+                }
+                engine.loadPlugin (1, *fx);
+                engine.loadPlugin (0, *synth);
+                engine.clearSlot (0);
+                engine.loadPlugin (0, *synth);
+
+                expect (waitForLoads (engine));
+                expect (! engine.isSlotEmpty (0) && ! engine.isSlotEmpty (1), "both slots ended up loaded");
+                engine.sequencer().playing = true;
+                expect (renderSeconds (engine, 0.5) > 0.0f);
+            }
+        }
+    }
+};
+
+static IntegrationTests integrationTests;

@@ -1,0 +1,109 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_events/juce_events.h>
+#include "Log.h"
+
+namespace testutil
+{
+    // This run's output folder (set with --out)
+    juce::File& outDir();
+
+    // An empty folder inside outDir()
+    inline juce::File freshDir (const juce::String& name)
+    {
+        auto dir = outDir().getChildFile (name);
+        dir.deleteRecursively();
+        dir.createDirectory();
+        return dir;
+    }
+
+    // How long the message thread took to handle a single message while a test pumped it
+    struct PumpStats
+    {
+        int maxGapMs = 0;     // excluding plugin instantiation
+        int maxLoadGapMs = 0; // while a plugin was instantiating (VST3 plugins must load on the UI thread)
+    };
+
+    // Runs the message loop until done() is true or the time is up. A long gap
+    // between iterations means one message blocked the UI for that long.
+    inline bool pumpUntil (const std::function<bool()>& done, int timeoutMs, PumpStats* stats = nullptr,
+                           const std::function<void()>& eachIteration = {})
+    {
+        auto* messageManager = juce::MessageManager::getInstance();
+        const auto start = juce::Time::getMillisecondCounter();
+
+        for (;;)
+        {
+            if (done())
+                return true;
+            if ((int) (juce::Time::getMillisecondCounter() - start) > timeoutMs)
+                return false;
+
+            const auto activity = mlog::getActivity();
+            const auto before = juce::Time::getMillisecondCounter();
+            messageManager->runDispatchLoopUntil (10);
+            const int gap = (int) (juce::Time::getMillisecondCounter() - before);
+
+            if (gap > 250)
+                mlog::warn ("test: one UI message took " + juce::String (gap) + " ms, while: " + activity);
+
+            if (stats != nullptr)
+            {
+                auto& worst = activity.startsWith ("loading plugin") ? stats->maxLoadGapMs : stats->maxGapMs;
+                worst = juce::jmax (worst, gap);
+            }
+
+            if (eachIteration)
+                eachIteration();
+        }
+    }
+
+    inline void pumpFor (int ms, PumpStats* stats = nullptr, const std::function<void()>& eachIteration = {})
+    {
+        pumpUntil ([] { return false; }, ms, stats, eachIteration);
+    }
+
+    inline void mergeStats (PumpStats& into, const PumpStats& from)
+    {
+        into.maxGapMs = juce::jmax (into.maxGapMs, from.maxGapMs);
+        into.maxLoadGapMs = juce::jmax (into.maxLoadGapMs, from.maxLoadGapMs);
+    }
+
+    inline bool hasDisplay()
+    {
+        return juce::SystemStats::getEnvironmentVariable ("DISPLAY", "").isNotEmpty()
+            || juce::SystemStats::getEnvironmentVariable ("WAYLAND_DISPLAY", "").isNotEmpty();
+    }
+
+    // The first of the preferred plugins that's installed (VST3 before LV2), or any plugin of that kind
+    inline std::optional<juce::PluginDescription> pickPlugin (const juce::KnownPluginList& list, bool instrument,
+                                                              const juce::StringArray& preferred, bool allowAny = true)
+    {
+        const auto types = list.getTypes();
+        for (auto& name : preferred)
+            for (auto format : { "VST3", "LV2" })
+                for (auto& d : types)
+                    if (d.isInstrument == instrument && d.pluginFormatName == format && d.name.equalsIgnoreCase (name))
+                        return d;
+
+        if (allowAny)
+            for (auto& d : types)
+                if (d.isInstrument == instrument)
+                    return d;
+
+        return std::nullopt;
+    }
+
+    inline const juce::StringArray& preferredSynths()
+    {
+        static const juce::StringArray names { "Nekobi", "Kars" };
+        return names;
+    }
+
+    inline const juce::StringArray& preferredEffects()
+    {
+        static const juce::StringArray names { "ZamDelay", "ZamVerb", "ZamCompX2", "ZaMaximX2" };
+        return names;
+    }
+}

@@ -1,0 +1,752 @@
+#include "HostEngine.h"
+#include "ToolWindow.h"
+#include "Log.h"
+
+using namespace juce;
+using NodeID = AudioProcessorGraph::NodeID;
+using UpdateKind = AudioProcessorGraph::UpdateKind;
+
+namespace
+{
+    String toDb (float gain)
+    {
+        return gain > 0.0f ? String (Decibels::gainToDecibels (gain), 1) + " dB" : String ("-inf dB");
+    }
+}
+
+//==============================================================================
+File HostEngine::defaultDataDir()
+{
+    return File::getSpecialLocation (File::userApplicationDataDirectory).getChildFile ("MiniHost");
+}
+
+String HostEngine::slotLabel (int slot)
+{
+    return slot == synthSlot ? String ("Synth") : "FX " + String (slot);
+}
+
+HostEngine::HostEngine (Options o) : options (std::move (o))
+{
+    options.dataDir.createDirectory();
+    mlog::info ("engine: data folder " + options.dataDir.getFullPathName()
+                + (options.openAudioDevice ? String() : " (offline, no audio device)"));
+
+    addDefaultFormatsToManager (formatManager);
+
+    PropertiesFile::Options fileOptions;
+    fileOptions.applicationName = "MiniHost";
+    fileOptions.storageFormat = PropertiesFile::storeAsXML;
+    settings = std::make_unique<PropertiesFile> (options.dataDir.getChildFile ("settings.xml"), fileOptions);
+
+    if (auto xml = settings->getXmlValue ("pluginList"))
+        knownPlugins.recreateFromXml (*xml);
+    if (auto xml = settings->getXmlValue ("rejectedPlugins"))
+        rejected.fromXml (*xml);
+    mlog::info ("engine: " + String (knownPlugins.getNumTypes()) + " known plugins, " + String (rejected.size()) + " rejected");
+
+    knownPlugins.setCustomScanner (std::make_unique<PluginFileScanner>());
+    knownPlugins.addChangeListener (this);
+
+    using IO = AudioProcessorGraph::AudioGraphIOProcessor;
+    audioOutNode = graph.addNode (std::make_unique<IO> (IO::audioOutputNode));
+    midiInNode = graph.addNode (std::make_unique<IO> (IO::midiInputNode));
+
+    auto seq = std::make_unique<StepSequencer>();
+    sequencerProcessor = seq.get();
+    sequencerNode = graph.addNode (std::move (seq));
+
+    // The graph hands this play head to every plugin. Without it JUCE's player
+    // supplies one with no tempo or bar position, so tempo-synced plugins can't follow.
+    transport = std::make_unique<Transport> (*sequencerProcessor);
+    transport->setSampleRate (options.offlineSampleRate);
+    graph.setPlayHead (transport.get());
+
+    if (options.openAudioDevice)
+    {
+        openAudioDevice();
+    }
+    else
+    {
+        graph.setPlayConfigDetails (0, 2, options.offlineSampleRate, options.offlineBlockSize);
+        graph.prepareToPlay (options.offlineSampleRate, options.offlineBlockSize);
+    }
+
+    rebuildConnections();
+    startTimer (100);
+}
+
+HostEngine::~HostEngine()
+{
+    stopTimer();
+    scanThread.reset(); // stops a running scan, which still saves what it found
+    alive.reset();
+
+    deviceManager.removeChangeListener (this);
+    knownPlugins.removeChangeListener (this);
+
+    for (auto& s : slots)
+        s.editorWindow.reset(); // editors go before their plugins
+
+    if (options.openAudioDevice)
+    {
+        deviceManager.removeMidiInputDeviceCallback ({}, &player);
+        deviceManager.removeAudioCallback (&deviceCallback);
+        player.setProcessor (nullptr);
+        deviceManager.closeAudioDevice();
+    }
+    else
+    {
+        graph.releaseResources();
+    }
+
+    graph.clear();
+    graph.setPlayHead (nullptr);
+    mlog::info ("engine: shut down");
+}
+
+void HostEngine::openAudioDevice()
+{
+    for (auto* type : deviceManager.getAvailableDeviceTypes())
+    {
+        type->scanForDevices();
+        mlog::info ("audio: " + type->getTypeName() + " outputs: " + type->getDeviceNames (false).joinIntoString (" | "));
+    }
+
+    const auto saved = settings->getXmlValue ("audioDevice");
+    if (const auto error = deviceManager.initialise (0, 2, saved.get(), true); error.isNotEmpty())
+    {
+        lastError = "Audio device: " + error;
+        mlog::error ("audio: " + error);
+    }
+
+    player.setProcessor (&graph);
+    deviceManager.addAudioCallback (&deviceCallback);
+    deviceManager.addMidiInputDeviceCallback ({}, &player); // every enabled MIDI input
+    deviceManager.addChangeListener (this);
+
+    if (deviceManager.getCurrentAudioDevice() == nullptr)
+        mlog::error ("audio: no output device is open. Choose one in Audio settings.");
+}
+
+void HostEngine::changeListenerCallback (ChangeBroadcaster* source)
+{
+    if (source == &knownPlugins)
+    {
+        if (! isScanning()) // a scan changes the list once per plugin; it notifies once when done
+            sendChangeMessage();
+    }
+    else if (source == &deviceManager)
+    {
+        if (auto xml = deviceManager.createStateXml())
+        {
+            settings->setValue ("audioDevice", xml.get());
+            settings->saveIfNeeded();
+        }
+
+        mlog::info ("audio: settings changed: " + getAudioStatus());
+        rebuildConnections(); // the number of output channels may have changed
+        sendChangeMessage();
+    }
+}
+
+//==============================================================================
+// Audio thread: no locks, no allocation, no logging.
+void HostEngine::cleanAndMeasure (Meter& m, float* const* channels, int numChannels, int numSamples)
+{
+    float peak = 0.0f;
+    uint64 bad = 0;
+
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        if (auto* samples = channels[ch])
+        {
+            for (int i = 0; i < numSamples; ++i)
+            {
+                if (std::isfinite (samples[i]))
+                {
+                    peak = jmax (peak, std::abs (samples[i]));
+                }
+                else
+                {
+                    samples[i] = 0.0f; // never send NaN or infinity to the sound card
+                    ++bad;
+                }
+            }
+        }
+    }
+
+    if (bad > 0)
+        m.nonFiniteSamples.fetch_add (bad, std::memory_order_relaxed);
+
+    for (auto* target : { &m.peak, &m.peakEver })
+    {
+        auto previous = target->load (std::memory_order_relaxed);
+        while (peak > previous && ! target->compare_exchange_weak (previous, peak, std::memory_order_relaxed)) {}
+    }
+}
+
+void HostEngine::DeviceCallback::audioDeviceIOCallbackWithContext (const float* const* in, int numIn,
+                                                                   float* const* out, int numOut, int numSamples,
+                                                                   const AudioIODeviceCallbackContext& context)
+{
+    transport->advance (numSamples);
+    player.audioDeviceIOCallbackWithContext (in, numIn, out, numOut, numSamples, context);
+    meter.callbacks.fetch_add (1, std::memory_order_relaxed);
+    meter.blockSize.store (numSamples, std::memory_order_relaxed);
+    meter.numOutputChannels.store (numOut, std::memory_order_relaxed);
+    cleanAndMeasure (meter, out, numOut, numSamples);
+}
+
+void HostEngine::DeviceCallback::audioDeviceAboutToStart (AudioIODevice* device)
+{
+    mlog::info ("audio: device started: " + device->getTypeName() + " '" + device->getName() + "', "
+                + String (device->getCurrentSampleRate()) + " Hz, block " + String (device->getCurrentBufferSizeSamples())
+                + ", outputs " + device->getActiveOutputChannels().toString (2)
+                + ", latency " + String (device->getOutputLatencyInSamples()) + " samples");
+    transport->setSampleRate (device->getCurrentSampleRate());
+    player.audioDeviceAboutToStart (device);
+}
+
+void HostEngine::DeviceCallback::audioDeviceStopped()
+{
+    mlog::warn ("audio: device stopped");
+    player.audioDeviceStopped();
+}
+
+void HostEngine::DeviceCallback::audioDeviceError (const String& error)
+{
+    mlog::error ("audio: device error: " + error);
+    player.audioDeviceError (error);
+}
+
+//==============================================================================
+void HostEngine::timerCallback()
+{
+    mlog::messageThreadTick();
+    ++timerTicks;
+
+    reportBadAudio();
+
+    const bool playing = sequencer().playing.load();
+    const bool audioRunning = isAudioRunning();
+    const bool changed = playing != wasPlaying || audioRunning != audioWasRunning;
+    wasPlaying = playing;
+    audioWasRunning = audioRunning;
+
+    // Heartbeat: right away when something changes, every 2 s while playing, every 30 s otherwise
+    if (changed || (playing && timerTicks % 20 == 0) || timerTicks % 300 == 0)
+        logHeartbeat (changed);
+
+    if (timerTicks % 20 == 0)
+    {
+        const auto blocks = sequencer().blocksProcessed.load();
+        if (playing && options.openAudioDevice && blocks == blocksAtLastCheck)
+            mlog::error ("Play is on but no audio blocks were processed in 2 s, so the audio device isn't running. "
+                         + getAudioStatus());
+        blocksAtLastCheck = blocks;
+    }
+}
+
+void HostEngine::reportBadAudio()
+{
+    for (int i = 0; i < numSlots; ++i)
+    {
+        auto& s = slots[(size_t) i];
+        if (s.guard == nullptr)
+            continue;
+
+        const auto bad = s.guard->badSamples.load();
+        if (bad == s.badSamplesReported || timerTicks - s.lastReportTick < 10) // at most once a second
+            continue;
+
+        s.badSamplesReported = bad;
+        s.lastReportTick = timerTicks;
+        s.problem = "Produced " + String (bad) + " invalid samples (NaN or infinity), replaced with silence";
+        lastError = slotLabel (i) + " '" + s.desc.name + "' produced invalid audio. MiniHost replaced it with silence.";
+        mlog::warn ("audio: " + slotLabel (i) + " '" + s.desc.name + "' has produced " + String (bad) + " invalid samples");
+        sendChangeMessage();
+    }
+}
+
+void HostEngine::logHeartbeat (bool stateChanged)
+{
+    auto& seq = sequencer();
+    const auto callbacks = meter.callbacks.load();
+    const auto notesSent = seq.notesSent.load();
+
+    String chain;
+    for (int i = 0; i < numSlots; ++i)
+    {
+        const auto& s = slots[(size_t) i];
+        const auto name = getSlotName (i);
+        chain << (i == synthSlot ? "synth=" : " fx" + String (i) + "=") << (name.isEmpty() ? String ("-") : name.quoted())
+              << (isBypassed (i) ? "(bypassed)" : "")
+              << (s.badSamplesReported > 0 ? "(bad samples " + String (s.badSamplesReported) + ")" : "");
+    }
+
+    auto* device = deviceManager.getCurrentAudioDevice();
+
+    mlog::info (String (stateChanged ? "STATE " : "HB ")
+                + "audio{" + getAudioStatus()
+                + ", callbacks=" + String (callbacks) + " (+" + String (callbacks - callbacksAtLastHeartbeat) + ")"
+                + ", block=" + String (meter.blockSize.load()) + ", outs=" + String (meter.numOutputChannels.load())
+                + ", peak=" + toDb (meter.peak.exchange (0.0f))
+                + ", xruns=" + String (device != nullptr ? device->getXRunCount() : -1)
+                + ", nonFinite=" + String (meter.nonFiniteSamples.load()) + "}"
+                + " seq{playing=" + String ((int) seq.playing.load()) + ", step=" + String (seq.currentStep.load())
+                + ", notes=" + String (notesSent) + " (+" + String (notesSent - notesAtLastHeartbeat) + ")"
+                + ", bpm=" + String (seq.bpm.load()) + ", scale=" + notes::scaleName (notes::scaleFromInt (seq.scale.load())) + "}"
+                + " chain{" + chain + "}");
+
+    callbacksAtLastHeartbeat = callbacks;
+    notesAtLastHeartbeat = notesSent;
+}
+
+String HostEngine::getAudioStatus() const
+{
+    if (! options.openAudioDevice)
+        return "Offline, " + String (options.offlineSampleRate) + " Hz";
+
+    auto* device = deviceManager.getCurrentAudioDevice();
+    if (device == nullptr)
+        return "No audio device. Choose one in Audio settings.";
+
+    return device->getTypeName() + " '" + device->getName() + "' " + String (roundToInt (device->getCurrentSampleRate()))
+         + " Hz / " + String (device->getCurrentBufferSizeSamples()) + (device->isPlaying() ? "" : " (not running)");
+}
+
+bool HostEngine::isAudioRunning() const
+{
+    auto* device = deviceManager.getCurrentAudioDevice();
+    return device != nullptr && device->isPlaying();
+}
+
+void HostEngine::renderOffline (AudioBuffer<float>& buffer)
+{
+    jassert (! options.openAudioDevice);
+    MidiBuffer midi;
+    transport->advance (buffer.getNumSamples());
+    graph.processBlock (buffer, midi);
+    meter.callbacks.fetch_add (1);
+    cleanAndMeasure (meter, buffer.getArrayOfWritePointers(), buffer.getNumChannels(), buffer.getNumSamples());
+}
+
+//==============================================================================
+void HostEngine::loadPlugin (int slot, const PluginDescription& desc, const MemoryBlock& state, bool bypassed)
+{
+    jassert (isPositiveAndBelow (slot, numSlots));
+    auto& s = slots[(size_t) slot];
+    const int generation = ++s.generation;
+    s.loading = true;
+    s.problem.clear();
+    sendChangeMessage();
+
+    double sampleRate = options.offlineSampleRate;
+    int blockSize = options.offlineBlockSize;
+    if (auto* device = deviceManager.getCurrentAudioDevice())
+    {
+        sampleRate = device->getCurrentSampleRate();
+        blockSize = device->getCurrentBufferSizeSamples();
+    }
+
+    mlog::info ("load: " + slotLabel (slot) + " <- " + desc.pluginFormatName + " '" + desc.name + "' " + desc.fileOrIdentifier
+                + (state.getSize() > 0 ? " with " + String ((int) state.getSize()) + " bytes of saved state" : String()));
+    ++pendingLoads;
+    mlog::setActivity ("loading plugin " + desc.name);
+    const auto start = Time::getMillisecondCounter();
+
+    std::weak_ptr<int> engineAlive = alive;
+    formatManager.createPluginInstanceAsync (desc, sampleRate, blockSize,
+        [this, engineAlive, slot, generation, desc, state, bypassed, start] (std::unique_ptr<AudioPluginInstance> plugin,
+                                                                             const String& error)
+        {
+            if (engineAlive.expired())
+                return;
+
+            --pendingLoads;
+            mlog::setActivity (pendingLoads > 0 ? String ("loading plugin") : String ("idle"));
+
+            auto& sl = slots[(size_t) slot];
+            if (generation != sl.generation)
+            {
+                mlog::info ("load: dropped '" + desc.name + "', " + slotLabel (slot) + " was changed while it loaded");
+                return;
+            }
+
+            sl.loading = false;
+
+            if (plugin == nullptr)
+            {
+                sl.problem = "Couldn't load " + desc.name + ": " + error;
+                lastError = sl.problem;
+                mlog::error ("load: " + sl.problem);
+                sendChangeMessage();
+                return;
+            }
+
+            const bool stereo = requestStereoLayout (*plugin);
+            mlog::info ("load: '" + desc.name + "' instantiated in " + String (Time::getMillisecondCounter() - start) + " ms, "
+                        + String (plugin->getTotalNumInputChannels()) + " in / " + String (plugin->getTotalNumOutputChannels())
+                        + " out" + (stereo ? "" : " (refused stereo)") + ", latency " + String (plugin->getLatencySamples())
+                        + ", " + String (plugin->getParameters().size()) + " parameters");
+
+            if (state.getSize() > 0)
+                plugin->setStateInformation (state.getData(), (int) state.getSize());
+
+            removeSlotNodes (slot);
+            sl.node = graph.addNode (std::move (plugin), {}, UpdateKind::none);
+            if (sl.node == nullptr)
+            {
+                sl.problem = "Couldn't add " + desc.name + " to the audio graph";
+                lastError = sl.problem;
+                mlog::error ("load: " + sl.problem);
+                rebuildConnections();
+                sendChangeMessage();
+                return;
+            }
+
+            auto guard = std::make_unique<SampleGuard>();
+            sl.guard = guard.get();
+            sl.guardNode = graph.addNode (std::move (guard), {}, UpdateKind::none);
+            sl.node->setBypassed (bypassed);
+            sl.desc = desc;
+            sl.badSamplesReported = 0;
+
+            lastError.clear();
+            rebuildConnections();
+            sendChangeMessage();
+        });
+}
+
+void HostEngine::removeSlotNodes (int slot)
+{
+    auto& s = slots[(size_t) slot];
+    s.editorWindow.reset();
+
+    if (s.node != nullptr)
+    {
+        mlog::info ("unload: " + slotLabel (slot) + " '" + s.desc.name + "'");
+        graph.removeNode (s.node->nodeID, UpdateKind::none);
+        graph.removeNode (s.guardNode->nodeID, UpdateKind::none);
+    }
+
+    s.node = nullptr;
+    s.guardNode = nullptr;
+    s.guard = nullptr;
+}
+
+void HostEngine::clearSlot (int slot)
+{
+    auto& s = slots[(size_t) slot];
+    ++s.generation;
+    s.loading = false;
+    s.problem.clear();
+    removeSlotNodes (slot);
+    rebuildConnections();
+    sendChangeMessage();
+}
+
+bool HostEngine::isAnySlotLoading() const
+{
+    for (auto& s : slots)
+        if (s.loading)
+            return true;
+    return false;
+}
+
+String HostEngine::getSlotName (int slot) const
+{
+    const auto& s = slots[(size_t) slot];
+    if (s.loading)
+        return "Loading...";
+    return s.node != nullptr ? s.node->getProcessor()->getName() : String();
+}
+
+String HostEngine::getSlotProblem (int slot) const
+{
+    return slots[(size_t) slot].problem;
+}
+
+uint64 HostEngine::getBadSampleCount (int slot) const
+{
+    const auto* guard = slots[(size_t) slot].guard;
+    return guard != nullptr ? guard->badSamples.load() : 0;
+}
+
+void HostEngine::setBypassed (int slot, bool shouldBypass)
+{
+    if (auto& node = slots[(size_t) slot].node)
+    {
+        node->setBypassed (shouldBypass);
+        mlog::info (slotLabel (slot) + (shouldBypass ? " bypassed" : " no longer bypassed"));
+    }
+}
+
+bool HostEngine::isBypassed (int slot) const
+{
+    const auto& node = slots[(size_t) slot].node;
+    return node != nullptr && node->isBypassed();
+}
+
+void HostEngine::showEditor (int slot)
+{
+    auto& s = slots[(size_t) slot];
+    if (s.node == nullptr)
+        return;
+
+    if (auto* window = dynamic_cast<ToolWindow*> (s.editorWindow.get()))
+    {
+        window->show();
+        return;
+    }
+
+    auto* plugin = s.node->getProcessor();
+    mlog::setActivity ("opening the editor of " + plugin->getName());
+    const auto start = Time::getMillisecondCounter();
+
+    AudioProcessorEditor* editor = plugin->hasEditor() ? plugin->createEditorAndMakeActive() : nullptr;
+    const bool generic = editor == nullptr;
+    if (generic)
+    {
+        editor = new GenericAudioProcessorEditor (*plugin);
+        editor->setSize (500, jmin (600, editor->getHeight()));
+    }
+
+    s.editorWindow = std::make_unique<ToolWindow> (plugin->getName(), editor, editor->isResizable());
+    mlog::setActivity ("idle");
+    mlog::info ("editor: opened " + slotLabel (slot) + " '" + plugin->getName() + "' in "
+                + String (Time::getMillisecondCounter() - start) + " ms, " + String (editor->getWidth()) + "x"
+                + String (editor->getHeight()) + (generic ? ", generic sliders (the plugin has no editor)" : ""));
+}
+
+void HostEngine::closeEditor (int slot)
+{
+    slots[(size_t) slot].editorWindow.reset();
+}
+
+//==============================================================================
+void HostEngine::connectAudio (NodeID from, NodeID to)
+{
+    const int outs = graph.getNodeForId (from)->getProcessor()->getTotalNumOutputChannels();
+    const int ins = graph.getNodeForId (to)->getProcessor()->getTotalNumInputChannels();
+
+    // Up to two channels. A mono output feeds both inputs of a stereo plugin.
+    for (int ch = 0; ch < jmin (2, ins) && outs > 0; ++ch)
+        graph.addConnection ({ { from, jmin (ch, outs - 1) }, { to, ch } }, UpdateKind::none);
+}
+
+void HostEngine::rebuildConnections()
+{
+    for (auto& c : graph.getConnections())
+        graph.removeConnection (c, UpdateKind::none);
+
+    StringArray chain;
+    if (const auto& synth = slots[synthSlot]; synth.node != nullptr)
+    {
+        constexpr int midi = AudioProcessorGraph::midiChannelIndex;
+        graph.addConnection ({ { sequencerNode->nodeID, midi }, { synth.node->nodeID, midi } }, UpdateKind::none);
+        graph.addConnection ({ { midiInNode->nodeID, midi }, { synth.node->nodeID, midi } }, UpdateKind::none);
+
+        std::optional<NodeID> previous;
+        for (auto& s : slots)
+        {
+            if (s.node == nullptr)
+                continue;
+
+            if (previous)
+                connectAudio (*previous, s.node->nodeID);
+            connectAudio (s.node->nodeID, s.guardNode->nodeID);
+            previous = s.guardNode->nodeID;
+            chain.add (s.node->getProcessor()->getName());
+        }
+
+        connectAudio (*previous, audioOutNode->nodeID);
+    }
+
+    graph.rebuild();
+    mlog::info ("wiring: " + (chain.isEmpty() ? String ("no synth, nothing connected")
+                                              : "sequencer -> " + chain.joinIntoString (" -> ") + " -> out")
+                + " (" + String (getNumConnections()) + " connections)");
+}
+
+//==============================================================================
+bool HostEngine::isScanning() const
+{
+    return scanThread != nullptr && scanThread->isThreadRunning();
+}
+
+String HostEngine::getScanStatus() const
+{
+    return scanThread != nullptr ? scanThread->getStatus() : String();
+}
+
+void HostEngine::startScan (FileSearchPath overridePaths)
+{
+    if (isScanning())
+        return;
+
+    std::weak_ptr<int> engineAlive = alive;
+    ScanThread::Callbacks callbacks;
+    callbacks.saveResults = [this] { saveScanResults(); };
+    callbacks.finished = [this, engineAlive]
+    {
+        if (! engineAlive.expired())
+            sendChangeMessage();
+    };
+
+    scanThread = std::make_unique<ScanThread> (formatManager, knownPlugins, rejected,
+                                               options.dataDir.getChildFile ("scan-crash-guard.txt"),
+                                               std::move (overridePaths), std::move (callbacks));
+    scanThread->startThread();
+    sendChangeMessage();
+}
+
+// Runs on the scan thread. PropertiesFile, KnownPluginList and RejectedPlugins lock internally.
+void HostEngine::saveScanResults()
+{
+    if (auto xml = knownPlugins.createXml())
+        settings->setValue ("pluginList", xml.get());
+    settings->setValue ("rejectedPlugins", rejected.toXml().get());
+    settings->saveIfNeeded();
+    mlog::info ("scan: saved " + String (knownPlugins.getNumTypes()) + " plugins and " + String (rejected.size()) + " rejections");
+}
+
+void HostEngine::clearRejected()
+{
+    mlog::info ("cleared " + String (rejected.size()) + " rejected plugins; the next scan tests them again");
+    rejected.clear();
+    settings->setValue ("rejectedPlugins", rejected.toXml().get());
+    settings->saveIfNeeded();
+    sendChangeMessage();
+}
+
+//==============================================================================
+void HostEngine::saveSession()
+{
+    auto& seq = sequencer();
+    XmlElement root ("MiniHostSession");
+    root.setAttribute ("bpm", seq.bpm.load());
+    root.setAttribute ("gate", seq.gate.load());
+    root.setAttribute ("channel", seq.midiChannel.load());
+    root.setAttribute ("scale", seq.scale.load());
+
+    auto* steps = root.createNewChildElement ("Steps");
+    for (auto& step : seq.steps)
+    {
+        auto* e = steps->createNewChildElement ("Step");
+        e->setAttribute ("on", step.on.load());
+        e->setAttribute ("note", step.note.load());
+        e->setAttribute ("velocity", step.velocity.load());
+    }
+
+    for (int i = 0; i < numSlots; ++i)
+    {
+        const auto& s = slots[(size_t) i];
+        if (s.node == nullptr)
+            continue;
+
+        auto* e = root.createNewChildElement ("Slot");
+        e->setAttribute ("index", i);
+        e->setAttribute ("bypassed", s.node->isBypassed());
+        // The description we loaded from. The instance's own points at the .so
+        // inside a VST3 bundle, which can't be loaded again.
+        e->addChildElement (s.desc.createXml().release());
+
+        MemoryBlock state;
+        s.node->getProcessor()->getStateInformation (state);
+        e->createNewChildElement ("State")->addTextElement (state.toBase64Encoding());
+    }
+
+    const auto file = options.dataDir.getChildFile ("session.xml");
+    if (root.writeTo (file))
+        mlog::info ("session: saved to " + file.getFullPathName());
+    else
+        mlog::error ("session: couldn't write " + file.getFullPathName());
+}
+
+PluginDescription HostEngine::findInstalledPlugin (const PluginDescription& saved) const
+{
+    for (auto& d : knownPlugins.getTypes())
+        if (d.pluginFormatName == saved.pluginFormatName && d.name == saved.name
+            && (d.uniqueId == saved.uniqueId || d.deprecatedUid == saved.deprecatedUid))
+            return d;
+
+    // Sessions from older versions saved the .so inside the VST3 bundle; load the bundle instead
+    auto fixed = saved;
+    if (saved.pluginFormatName == "VST3" && ! saved.fileOrIdentifier.endsWithIgnoreCase (".vst3"))
+    {
+        for (File f (saved.fileOrIdentifier); f != File() && f.getParentDirectory() != f; f = f.getParentDirectory())
+        {
+            if (f.getFileName().endsWithIgnoreCase (".vst3"))
+            {
+                fixed.fileOrIdentifier = f.getFullPathName();
+                break;
+            }
+        }
+    }
+    return fixed;
+}
+
+void HostEngine::restoreSession()
+{
+    const auto file = options.dataDir.getChildFile ("session.xml");
+    const auto xml = XmlDocument::parse (file);
+    if (xml == nullptr || ! xml->hasTagName ("MiniHostSession"))
+    {
+        mlog::info ("session: nothing to restore from " + file.getFullPathName());
+        return;
+    }
+
+    auto& seq = sequencer();
+    seq.bpm = xml->getDoubleAttribute ("bpm", 120.0);
+    seq.gate = xml->getDoubleAttribute ("gate", 0.5);
+    seq.midiChannel = xml->getIntAttribute ("channel", 1);
+    seq.scale = xml->getIntAttribute ("scale") == 1 ? 1 : 0;
+
+    if (auto* steps = xml->getChildByName ("Steps"))
+    {
+        int i = 0;
+        for (auto* e : steps->getChildWithTagNameIterator ("Step"))
+        {
+            if (i == StepSequencer::numSteps)
+                break;
+
+            auto& step = seq.steps[(size_t) i++];
+            step.on = e->getBoolAttribute ("on");
+            step.note = notes::snap (e->getIntAttribute ("note", 60), notes::Scale::chromatic); // into C0..C5, sharps kept
+            step.velocity = jlimit (1, 127, e->getIntAttribute ("velocity", 100));
+        }
+    }
+
+    int restored = 0;
+    for (auto* e : xml->getChildWithTagNameIterator ("Slot"))
+    {
+        const int slot = e->getIntAttribute ("index", -1);
+        PluginDescription saved;
+        if (! isPositiveAndBelow (slot, numSlots) || e->getChildByName ("PLUGIN") == nullptr
+            || ! saved.loadFromXml (*e->getChildByName ("PLUGIN")))
+        {
+            mlog::warn ("session: skipped an unreadable slot");
+            continue;
+        }
+
+        const auto desc = findInstalledPlugin (saved);
+        if (rejected.contains (desc.createIdentifierString()))
+        {
+            slots[(size_t) slot].problem = desc.name + " failed the plugin test, so it wasn't loaded";
+            lastError = slotLabel (slot) + ": " + slots[(size_t) slot].problem + " (see Plugin list)";
+            mlog::warn ("session: " + lastError);
+            continue;
+        }
+
+        MemoryBlock state;
+        if (auto* stateXml = e->getChildByName ("State"))
+            state.fromBase64Encoding (stateXml->getAllSubText());
+
+        loadPlugin (slot, desc, state, e->getBoolAttribute ("bypassed"));
+        ++restored;
+    }
+
+    mlog::info ("session: restored the pattern and " + String (restored) + " plugins");
+    sendChangeMessage();
+}

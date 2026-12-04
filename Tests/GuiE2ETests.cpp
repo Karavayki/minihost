@@ -1,0 +1,350 @@
+// GUI end-to-end test: the real main window on the desktop, the real audio
+// device and real plugins. It drives the real controls and fails if the UI
+// stalls, the playhead doesn't move or no sound comes out.
+#include "TestHelpers.h"
+#include "HostEngine.h"
+#include "MainComponent.h"
+
+using namespace juce;
+
+class GuiE2ETests final : public UnitTest
+{
+public:
+    GuiE2ETests() : UnitTest ("GUI end-to-end", "gui") {}
+
+    // The test window ignores the real mouse and keyboard, so someone using the
+    // desktop while the test runs can't change what it's checking.
+    class TestWindow final : public DocumentWindow
+    {
+    public:
+        explicit TestWindow (HostEngine& engine)
+            : DocumentWindow ("MiniHost automated test (mouse and keyboard ignored)", Colours::black, DocumentWindow::minimiseButton)
+        {
+            setUsingNativeTitleBar (true);
+            content = new MainComponent (engine);
+            content->setInterceptsMouseClicks (false, false);
+            setContentOwned (content, true);
+            centreWithSize (getWidth(), getHeight());
+            setVisible (true);
+        }
+
+        int getDesktopWindowStyleFlags() const override
+        {
+            return DocumentWindow::getDesktopWindowStyleFlags() | ComponentPeer::windowIgnoresKeyPresses;
+        }
+
+        MainComponent* content = nullptr;
+    };
+
+    // Visible with a native window. Whether the window manager shows it
+    // depends on the desktop (workspace, screen lock), so that's only logged.
+    static bool onScreen (Component* c)
+    {
+        if (c == nullptr || c->getPeer() == nullptr)
+            return false;
+        if (c->getPeer()->isMinimised())
+            mlog::info ("test: the window manager reports '" + c->getName() + "' as minimised");
+        return c->isVisible();
+    }
+
+    void runTest() override
+    {
+        beginTest ("a display is available");
+        expect (testutil::hasDisplay(), "no DISPLAY or WAYLAND_DISPLAY; the GUI test needs a desktop session");
+        if (! testutil::hasDisplay())
+            return;
+
+        PluginValidator::perPluginTimeoutMs = 5000;
+
+        HostEngine::Options options;
+        options.dataDir = testutil::freshDir ("gui-data");
+        auto engine = std::make_unique<HostEngine> (options);
+        auto window = std::make_unique<TestWindow> (*engine);
+        auto& ui = *window->content;
+        auto& seq = engine->sequencer();
+        testutil::PumpStats overall;
+        mlog::resetStallCount();
+
+        //==========================================================================
+        beginTest ("the window opens and the audio device runs");
+        expect (onScreen (window.get()), "window visible");
+        const bool audioRuns = testutil::pumpUntil ([&] { return engine->isAudioRunning() && engine->meter.callbacks.load() > 20; },
+                                                    8000, &overall);
+        expect (audioRuns, "audio device running: " + engine->getAudioStatus());
+        logMessage ("    " + engine->getAudioStatus());
+        if (! audioRuns)
+        {
+            logMessage ("    stopping here: every later check needs sound");
+            return;
+        }
+
+        //==========================================================================
+        beginTest ("Scan plugins runs in the background without blocking the UI");
+        {
+            testutil::PumpStats scanStats;
+            ui.getScanButton().triggerClick();
+            expect (testutil::pumpUntil ([&] { return engine->isScanning(); }, 3000, &scanStats), "scan started");
+            expect (! ui.getScanButton().isEnabled(), "Scan plugins is disabled during the scan");
+
+            int statusChanges = 0;
+            String lastStatus;
+            expect (testutil::pumpUntil ([&] { return ! engine->isScanning(); }, 600000, &scanStats, [&]
+            {
+                if (ui.getStatusText() != lastStatus)
+                {
+                    lastStatus = ui.getStatusText();
+                    ++statusChanges;
+                }
+            }), "scan finished");
+            testutil::pumpFor (500, &scanStats);
+
+            expect (scanStats.maxGapMs < 500, "longest UI message " + String (scanStats.maxGapMs) + " ms");
+            expect (statusChanges >= 2, "the status bar showed progress (" + String (statusChanges) + " changes)");
+            expect (engine->getScanStatus().contains ("Scan finished"), engine->getScanStatus());
+            expect (engine->knownPlugins.getNumTypes() > 0, "plugins found");
+            testutil::mergeStats (overall, scanStats);
+        }
+
+        const auto synth = testutil::pickPlugin (engine->knownPlugins, true, testutil::preferredSynths());
+        const auto delay = testutil::pickPlugin (engine->knownPlugins, false, { "ZamDelay" });
+        const auto reverb = testutil::pickPlugin (engine->knownPlugins, false, { "ZamVerb" });
+        expect (synth.has_value(), "a synth is available");
+        if (! synth)
+            return;
+
+        //==========================================================================
+        beginTest ("loaded plugins show in their slot rows");
+        engine->loadPlugin (0, *synth);
+        if (delay)  engine->loadPlugin (1, *delay);
+        if (reverb) engine->loadPlugin (2, *reverb);
+        expect (testutil::pumpUntil ([&] { return ! engine->isAnySlotLoading(); }, 20000, &overall), "loads finished");
+        testutil::pumpFor (200, &overall);
+        expectEquals (ui.getSlotButtonText (0), synth->name);
+        if (delay)  expectEquals (ui.getSlotButtonText (1), delay->name);
+        if (reverb) expectEquals (ui.getSlotButtonText (2), reverb->name);
+        expect (ui.getEditButton (0).isEnabled(), "Edit enabled for a loaded slot");
+        expect (! ui.getEditButton (5).isEnabled(), "Edit disabled for an empty slot");
+        expect (ui.getSlotButtonText (5).startsWith ("Empty"), ui.getSlotButtonText (5));
+
+        //==========================================================================
+        beginTest ("Play moves the playhead through every step and sound comes out");
+        {
+            expect (! seq.playing.load(), "not playing before Play is pressed");
+            for (auto& step : seq.steps)
+                step.on = true;
+            engine->meter.peakEver = 0.0f;
+            const auto notesBefore = seq.notesSent.load();
+            const auto repaintsBefore = ui.getPlayheadRepaints();
+
+            ui.getPlayButton().triggerClick();
+            std::set<int> stepsShown;
+            testutil::pumpFor (3000, &overall, [&] { stepsShown.insert (ui.getShownStep()); });
+            stepsShown.erase (-1);
+
+            expect (ui.getPlayButton().getToggleState() && seq.playing.load(), "playing");
+            expectEquals ((int) stepsShown.size(), 8, "steps the playhead showed");
+            expect (ui.getPlayheadRepaints() - repaintsBefore >= 16, "the playhead was redrawn as it moved");
+            expect (seq.notesSent.load() - notesBefore >= 16, "notes were sent");
+            expect (engine->meter.peakEver.load() > 0.001f, "sound reached the output (peak " + String (engine->meter.peakEver.load()) + ")");
+            expectEquals ((int) engine->meter.nonFiniteSamples.load(), 0);
+
+            for (int s = 0; s < StepSequencer::numSteps; ++s)
+                expect (ui.getPlayheadRepaintArea().contains (ui.getPlayheadBounds (s)),
+                        "step " + String (s + 1) + "'s playhead is inside the area that gets redrawn");
+
+            // Check that the playhead is drawn: sample one of its pixels
+            if (const int shown = ui.getShownStep(); shown >= 0)
+            {
+                const auto bounds = ui.getPlayheadBounds (shown);
+                const auto pixel = ui.createComponentSnapshot (bounds, true, 1.0f).getPixelAt (bounds.getWidth() / 2, bounds.getHeight() / 2);
+                expect (pixel.getBlue() > 200 && pixel.getRed() < 160, "playhead pixel " + pixel.toDisplayString (true));
+            }
+        }
+
+        //==========================================================================
+        beginTest ("step buttons turn steps on and off");
+        {
+            const bool before = seq.steps[2].on.load();
+            ui.getStepButton (2).triggerClick();
+            testutil::pumpFor (200, &overall);
+            expect (seq.steps[2].on.load() != before, "toggled");
+            ui.getStepButton (2).triggerClick();
+            testutil::pumpFor (200, &overall);
+            expect (seq.steps[2].on.load() == before, "toggled back");
+        }
+
+        beginTest ("note, velocity and tempo controls change the sequencer");
+        {
+            ui.getNoteKnob (3).setValue (72.0, sendNotificationSync);
+            ui.getVelocityKnob (3).setValue (33.0, sendNotificationSync);
+            ui.getBpmSlider().setValue (140.0, sendNotificationSync);
+            expectEquals (seq.steps[3].note.load(), 72);
+            expectEquals (seq.steps[3].velocity.load(), 33);
+            expectEquals (seq.bpm.load(), 140.0);
+            expectEquals (ui.getNoteKnob (3).getTextFromValue (72.0), String ("C4"));
+            expectEquals ((int) ui.getNoteKnob (3).getValueFromText ("D#2"), 51);
+        }
+
+        beginTest ("note knobs go from C0 to C5");
+        {
+            auto& knob = ui.getNoteKnob (0);
+            expectEquals ((int) knob.getMinimum(), 24);
+            expectEquals ((int) knob.getMaximum(), 84);
+            expectEquals (knob.getTextFromValue (knob.getMinimum()), String ("C0"));
+            expectEquals (knob.getTextFromValue (knob.getMaximum()), String ("C5"));
+            expectEquals ((int) knob.getValueFromText ("C8"), 84, "a typed note above C5");
+            expectEquals ((int) knob.getValueFromText ("C-2"), 24, "a typed note below C0");
+        }
+
+        beginTest ("white-key mode shows which steps play a different note, and Chromatic brings the sharps back");
+        {
+            for (int i = 0; i < 8; ++i)
+                ui.getNoteKnob (i).setValue (60 + i, sendNotificationSync); // C3 to G3, with sharps
+            expect (ui.getScaleButton().getButtonText().startsWith ("Chromatic"), ui.getScaleButton().getButtonText());
+            expect (ui.getScaleNotice().isEmpty(), "no notice in chromatic mode");
+
+            ui.getScaleButton().triggerClick();
+            testutil::pumpFor (200, &overall);
+            expectEquals (seq.scale.load(), (int) notes::Scale::whiteKeys);
+            expect (ui.getScaleButton().getButtonText().startsWith ("C major"), ui.getScaleButton().getButtonText());
+
+            for (int i = 0; i < 8; ++i)
+            {
+                const bool sharp = ! notes::inScale (60 + i, notes::Scale::whiteKeys);
+                expectEquals (seq.steps[(size_t) i].note.load(), 60 + i, "the entered note is kept");
+                expectEquals ((int) ui.getNoteKnob (i).getValue(), seq.playedNote (i), "the knob shows the note played");
+                expect (ui.isNoteMarked (i) == sharp, "step " + String (i + 1) + (sharp ? " is marked" : " is not marked"));
+                const auto tooltip = ui.getNoteKnob (i).getTooltip();
+                expect (sharp ? tooltip.contains (notes::toName (60 + i)) : tooltip.isEmpty(), "tooltip: " + tooltip);
+            }
+
+            const auto notice = ui.getScaleNotice();
+            logMessage ("    notice: " + notice);
+
+            // A picture of the window in this state, for people checking the result
+            const auto screenshot = testutil::outDir().getChildFile ("white-key-mode.png");
+            screenshot.deleteFile();
+            if (FileOutputStream out (screenshot); out.openedOk())
+                PNGImageFormat().writeImageToStream (ui.createComponentSnapshot (ui.getLocalBounds()), out);
+            expect (screenshot.getSize() > 0, "screenshot saved");
+            for (auto text : { "C3 instead of C#3", "D3 instead of D#3", "F3 instead of F#3", "Chromatic" })
+                expect (notice.contains (text), "notice mentions '" + String (text) + "': " + notice);
+
+            // Dragging, the scroll wheel and typing all go through snapValue
+            auto& knob = ui.getNoteKnob (0);
+            knob.setValue (60, sendNotificationSync);
+            expectEquals ((int) knob.snapValue (61, Slider::absoluteDrag), 62, "turning up from C3 skips C#3");
+            knob.setValue (62, sendNotificationSync);
+            expectEquals ((int) knob.snapValue (61, Slider::absoluteDrag), 60, "turning down from D3 skips C#3");
+            expectEquals ((int) knob.getValueFromText ("F#2"), 53, "typing F#2 gives F2");
+
+            const auto notesBefore = seq.notesSent.load();
+            testutil::pumpFor (1000, &overall);
+            expect (seq.notesSent.load() > notesBefore, "still playing");
+
+            ui.getScaleButton().triggerClick();
+            testutil::pumpFor (200, &overall);
+            expectEquals (seq.scale.load(), (int) notes::Scale::chromatic);
+            expect (ui.getScaleNotice().isEmpty(), "notice cleared: " + ui.getScaleNotice());
+            expectEquals ((int) ui.getNoteKnob (1).getValue(), 61, "step 2 shows C#3 again");
+            expect (! ui.isNoteMarked (1), "and is no longer marked");
+            expectEquals ((int) ui.getNoteKnob (1).snapValue (63, Slider::absoluteDrag), 63, "chromatic knobs don't skip");
+        }
+
+        beginTest ("Bypass bypasses the effect and sound continues");
+        if (delay)
+        {
+            ui.getBypassButton (1).triggerClick();
+            testutil::pumpFor (300, &overall);
+            expect (engine->isBypassed (1));
+            engine->meter.peakEver = 0.0f;
+            testutil::pumpFor (1000, &overall);
+            expect (engine->meter.peakEver.load() > 0.001f, "sound with the delay bypassed");
+            ui.getBypassButton (1).triggerClick();
+            testutil::pumpFor (200, &overall);
+            expect (! engine->isBypassed (1));
+        }
+
+        //==========================================================================
+        beginTest ("Space stops and starts playback");
+        {
+            ui.keyPressed (KeyPress (KeyPress::spaceKey));
+            testutil::pumpFor (400, &overall);
+            expect (! seq.playing.load() && ! ui.getPlayButton().getToggleState(), "stopped");
+            expectEquals (ui.getShownStep(), -1, "playhead cleared");
+
+            ui.keyPressed (KeyPress (KeyPress::spaceKey));
+            testutil::pumpFor (400, &overall);
+            expect (seq.playing.load(), "playing again");
+        }
+
+        //==========================================================================
+        beginTest ("each plugin's editor opens without stalling the UI and closes cleanly");
+        for (int slot = 0; slot < HostEngine::numSlots; ++slot)
+        {
+            if (engine->isSlotEmpty (slot))
+                continue;
+
+            testutil::PumpStats editorStats;
+            ui.getEditButton (slot).triggerClick();
+            expect (testutil::pumpUntil ([&] { return onScreen (engine->getEditorWindow (slot)); }, 3000, &editorStats),
+                    engine->getSlotName (slot) + "'s editor opened");
+            testutil::pumpFor (500, &editorStats);
+            expect (editorStats.maxGapMs < 1000, engine->getSlotName (slot) + "'s editor blocked the UI for "
+                                                   + String (editorStats.maxGapMs) + " ms");
+            expect (engine->isAudioRunning(), "audio kept running");
+
+            engine->closeEditor (slot);
+            testutil::pumpFor (300, &editorStats);
+            testutil::mergeStats (overall, editorStats);
+        }
+
+        beginTest ("pressing Edit again shows the same editor window");
+        {
+            ui.getEditButton (0).triggerClick();
+            testutil::pumpUntil ([&] { return engine->getEditorWindow (0) != nullptr; }, 3000, &overall);
+            auto* first = engine->getEditorWindow (0);
+            expect (first != nullptr, "editor created");
+
+            if (first != nullptr)
+            {
+                first->setVisible (false); // as if closed by the user
+                ui.getEditButton (0).triggerClick();
+                testutil::pumpUntil ([&] { return onScreen (first); }, 3000, &overall);
+                expect (engine->getEditorWindow (0) == first && onScreen (first), "same window shown again");
+            }
+            engine->closeEditor (0);
+        }
+
+        //==========================================================================
+        beginTest ("removing the synth while playing is safe and silences the output");
+        {
+            engine->clearSlot (0);
+            testutil::pumpFor (300, &overall);
+            engine->meter.peak = 0.0f;
+            testutil::pumpFor (500, &overall);
+            expectEquals (engine->meter.peak.load(), 0.0f, "silent");
+            expect (ui.getSlotButtonText (0).startsWith ("Empty"), ui.getSlotButtonText (0));
+
+            engine->loadPlugin (0, *synth);
+            testutil::pumpUntil ([&] { return ! engine->isAnySlotLoading(); }, 20000, &overall);
+            engine->saveSession(); // the app smoke test plays this session
+        }
+
+        //==========================================================================
+        beginTest ("the UI never stalled");
+        expectEquals (mlog::getStallCount(), 0, "stalls seen by the watchdog (see the log)");
+        expect (overall.maxGapMs < 1000, "longest UI message, not counting plugin loading: " + String (overall.maxGapMs) + " ms");
+        expect (overall.maxLoadGapMs < 1500, "longest plugin load on the UI thread: " + String (overall.maxLoadGapMs) + " ms");
+        logMessage ("    longest UI message " + String (overall.maxGapMs) + " ms, longest plugin load "
+                    + String (overall.maxLoadGapMs) + " ms");
+
+        beginTest ("closing while playing is clean");
+        window.reset();
+        engine.reset();
+        testutil::pumpFor (200);
+        expect (true);
+    }
+};
+
+static GuiE2ETests guiE2ETests;

@@ -1,0 +1,119 @@
+cmake_minimum_required(VERSION 3.22)
+project(MiniHost VERSION 0.3.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# JUCE is vendored as a git checkout (tag 8.0.15) in external/JUCE.
+add_subdirectory(external/JUCE)
+
+# Code shared by the app and the test runner
+set(MINIHOST_CORE_SOURCES
+    Source/Log.cpp
+    Source/PluginScanner.cpp
+    Source/PluginValidator.cpp
+    Source/HostEngine.cpp
+    Source/MainComponent.cpp
+    Source/PluginListView.cpp)
+
+set(MINIHOST_DEFINES
+    JUCE_PLUGINHOST_VST3=1
+    JUCE_PLUGINHOST_LV2=1
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_ALSA=1
+    JUCE_JACK=1)
+
+set(MINIHOST_LIBS
+    juce::juce_audio_utils
+    juce::juce_audio_processors
+    juce::juce_audio_devices
+    juce::juce_gui_extra)
+
+#==============================================================================
+# The app
+juce_add_gui_app(MiniHost
+    PRODUCT_NAME "MiniHost"
+    COMPANY_NAME "MiniHost")
+
+target_sources(MiniHost PRIVATE Source/Main.cpp ${MINIHOST_CORE_SOURCES})
+
+target_compile_definitions(MiniHost PRIVATE
+    ${MINIHOST_DEFINES}
+    JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:MiniHost,JUCE_PRODUCT_NAME>"
+    JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:MiniHost,JUCE_VERSION>")
+
+target_link_libraries(MiniHost
+    PRIVATE ${MINIHOST_LIBS}
+    PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+
+#==============================================================================
+# Tests
+option(MINIHOST_BUILD_TESTS "Build the MiniHost test suite" ON)
+
+if(MINIHOST_BUILD_TESTS)
+    enable_testing()
+
+    # Plugins that are broken on purpose: one crashes when loaded, one hangs.
+    # They're laid out as real VST3 bundles so the scanner treats them like real plugins.
+    set(FIXTURE_DIR ${CMAKE_BINARY_DIR}/test-plugins)
+    foreach(kind Crash Hang)
+        add_library(Fixture${kind} MODULE Tests/fixtures/${kind}Plugin.c)
+        set_target_properties(Fixture${kind} PROPERTIES
+            PREFIX ""
+            OUTPUT_NAME "${kind}Test"
+            LIBRARY_OUTPUT_DIRECTORY ${FIXTURE_DIR}/${kind}Test.vst3/Contents/${CMAKE_SYSTEM_PROCESSOR}-linux)
+    endforeach()
+
+    # LV2 bundle with three broken plugins: crashes on instantiate, hangs in run(), outputs NaN
+    set(LV2_FIXTURE_BUNDLE ${FIXTURE_DIR}/lv2/minihost-fixtures.lv2)
+    add_library(FixtureLv2 MODULE Tests/fixtures/Lv2Fixtures.c)
+    set_target_properties(FixtureLv2 PROPERTIES
+        PREFIX ""
+        OUTPUT_NAME "fixtures"
+        LIBRARY_OUTPUT_DIRECTORY ${LV2_FIXTURE_BUNDLE})
+    configure_file(Tests/fixtures/lv2/manifest.ttl ${LV2_FIXTURE_BUNDLE}/manifest.ttl COPYONLY)
+    configure_file(Tests/fixtures/lv2/plugins.ttl ${LV2_FIXTURE_BUNDLE}/plugins.ttl COPYONLY)
+
+    juce_add_console_app(MiniHostTests PRODUCT_NAME "MiniHostTests")
+
+    target_sources(MiniHostTests PRIVATE
+        Tests/TestMain.cpp
+        Tests/UnitTests.cpp
+        Tests/IntegrationTests.cpp
+        Tests/GuiE2ETests.cpp
+        ${MINIHOST_CORE_SOURCES})
+
+    target_include_directories(MiniHostTests PRIVATE Source Tests)
+
+    target_compile_definitions(MiniHostTests PRIVATE
+        ${MINIHOST_DEFINES}
+        JUCE_MODAL_LOOPS_PERMITTED=1
+        JUCE_UNIT_TESTS=1
+        MINIHOST_FIXTURE_DIR="${FIXTURE_DIR}"
+        JUCE_APPLICATION_NAME_STRING="MiniHostTests"
+        JUCE_APPLICATION_VERSION_STRING="test")
+
+    target_link_libraries(MiniHostTests
+        PRIVATE ${MINIHOST_LIBS}
+        PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+
+    add_dependencies(MiniHostTests FixtureCrash FixtureHang FixtureLv2)
+
+    set(TEST_BIN $<TARGET_FILE:MiniHostTests>)
+    set(TEST_OUT ${CMAKE_BINARY_DIR}/test-output)
+
+    add_test(NAME unit        COMMAND ${TEST_BIN} --category unit        --out ${TEST_OUT}/unit)
+    add_test(NAME integration COMMAND ${TEST_BIN} --category integration --out ${TEST_OUT}/integration)
+    add_test(NAME gui_e2e     COMMAND ${TEST_BIN} --category gui         --out ${TEST_OUT}/gui)
+    add_test(NAME app_smoke   COMMAND ${CMAKE_SOURCE_DIR}/Tests/smoke_app.sh
+                                      $<TARGET_FILE:MiniHost> ${TEST_OUT}/smoke)
+
+    # Outer limits only: the test runner gives up on a stuck test section after 240 s,
+    # and on a UI frozen for 30 s during the GUI test.
+    set_tests_properties(unit        PROPERTIES TIMEOUT 120)
+    set_tests_properties(integration PROPERTIES TIMEOUT 900)
+    set_tests_properties(gui_e2e     PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE)
+    set_tests_properties(app_smoke   PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE DEPENDS gui_e2e)
+endif()
