@@ -251,6 +251,91 @@ public:
             expectEquals ((int) ui.getNoteKnob (1).snapValue (63, Slider::absoluteDrag), 63, "chromatic knobs don't skip");
         }
 
+        beginTest ("the Pattern sequencer: switch to it, enter trigs, edit a step, queue a pattern, switch back");
+        {
+            auto& view = ui.getPatternView();
+            auto& project = engine->patternProject();
+            auto& player = seq.patternPlayer();
+
+            ui.getModeButton().triggerClick();
+            testutil::pumpFor (300, &overall);
+            expectEquals (seq.mode.load(), (int) StepSequencer::Mode::pattern);
+            expect (view.isVisible() && ! ui.getStepButton (0).isVisible(), "the pattern screen replaces the 8 knobs");
+            expect (ui.getModeButton().getButtonText().startsWith ("Pattern"), ui.getModeButton().getButtonText());
+
+            // Enter trigs on steps 1, 5, 9 and 13 by clicking the grid
+            for (int step : { 0, 4, 8, 12 })
+            {
+                view.getStepButton (step).triggerClick();
+                testutil::pumpFor (60, &overall);
+            }
+            const auto& edited = project.patterns[(size_t) view.getEditedPattern()];
+            int trigs = 0;
+            for (auto& t : edited.trigs)
+                trigs += t.on ? 1 : 0;
+            expectEquals (trigs, 4, "four trigs entered");
+            expectEquals (view.getSelectedStep(), 12, "the last one is selected");
+
+            // Edit the selected step in the inspector
+            view.getNoteSlider().setValue (67, sendNotificationSync);
+            view.getVelocitySlider().setValue (55, sendNotificationSync);
+            view.getConditionBox().setSelectedId ((int) pattern::Condition::ratio + 1, sendNotificationSync);
+            view.getConditionB().setValue (4, sendNotificationSync);
+            view.getRetrigButton().setToggleState (true, sendNotificationSync);
+            testutil::pumpFor (100, &overall);
+            const auto& t = edited.trigs[12];
+            expect (t.note == 67 && t.velocity == 55, "note and velocity");
+            expect (t.condition.type == pattern::Condition::ratio && t.condition.b == 4, "condition 1:4");
+            expect (t.retrig.on, "retrig on");
+            expectEquals (view.getStepText (4 % pattern::stepsPerPage), String ("C3"), "grid shows the step's note");
+
+            // Clicking the selected trig again removes it
+            view.getStepButton (12).triggerClick();
+            testutil::pumpFor (60, &overall);
+            expect (! edited.trigs[12].on, "removed");
+
+            // It plays: the playhead moves along the grid and notes are sent
+            const auto notesBefore = seq.notesSent.load();
+            std::set<int> stepsShown;
+            testutil::pumpFor (2500, &overall, [&] { stepsShown.insert (view.getPlayheadStep()); });
+            stepsShown.erase (-1);
+            expect (seq.notesSent.load() - notesBefore >= 3, "pattern notes were sent");
+            expect (stepsShown.size() >= 10, "the playhead moved over the grid (" + String ((int) stepsShown.size()) + " steps)");
+
+            // Choosing another pattern while playing queues it until the current one ends
+            const int first = view.getEditedPattern();
+            view.getPatternButton (3).triggerClick();
+            testutil::pumpFor (100, &overall);
+            expectEquals (player.requestedPattern.load(), 3);
+            expect (view.getStatusText().contains ("next A04"), view.getStatusText()); // shown while queued
+            expect (testutil::pumpUntil ([&] { return player.playingPattern.load() == 3; }, 3000, &overall), "it took over");
+            view.getPatternButton (first).triggerClick();
+            testutil::pumpUntil ([&] { return player.playingPattern.load() == first; }, 3000, &overall);
+
+            // A chain
+            view.getChainAddButton().triggerClick();
+            view.getPatternButton (3).triggerClick();
+            view.getChainAddButton().triggerClick();
+            testutil::pumpFor (100, &overall);
+            expect (view.getChainText().contains ("A04"), "chain: " + view.getChainText());
+            view.getChainClearButton().triggerClick();
+            testutil::pumpFor (100, &overall);
+            expect (project.chain.empty(), "chain cleared");
+            view.getPatternButton (first).triggerClick();
+            testutil::pumpFor (100, &overall);
+
+            // A picture of the pattern screen
+            const auto screenshot = testutil::outDir().getChildFile ("pattern-mode.png");
+            screenshot.deleteFile();
+            if (FileOutputStream out (screenshot); out.openedOk())
+                PNGImageFormat().writeImageToStream (ui.createComponentSnapshot (ui.getLocalBounds()), out);
+
+            ui.getModeButton().triggerClick();
+            testutil::pumpFor (300, &overall);
+            expectEquals (seq.mode.load(), (int) StepSequencer::Mode::simple);
+            expect (ui.getStepButton (0).isVisible() && ! view.isVisible(), "back to the 8 knobs");
+        }
+
         beginTest ("Bypass bypasses the effect and sound continues");
         if (delay)
         {

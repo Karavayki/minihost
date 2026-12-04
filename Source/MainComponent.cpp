@@ -27,7 +27,7 @@ namespace
     }
 }
 
-MainComponent::MainComponent (HostEngine& e) : engine (e)
+MainComponent::MainComponent (HostEngine& e) : engine (e), patternView (e)
 {
     auto& seq = engine.sequencer();
 
@@ -64,6 +64,16 @@ MainComponent::MainComponent (HostEngine& e) : engine (e)
     };
     addAndMakeVisible (scaleButton);
     addAndMakeVisible (scaleLabel);
+
+    modeButton.setClickingTogglesState (true);
+    modeButton.setColour (TextButton::buttonOnColourId, whiteKeys);
+    modeButton.setTooltip ("Switch between the 8-step Simple sequencer and the Pattern sequencer. Both keep their notes.");
+    modeButton.onClick = [this]
+    {
+        setMode (modeButton.getToggleState() ? StepSequencer::Mode::pattern : StepSequencer::Mode::simple);
+    };
+    addAndMakeVisible (modeButton);
+    addChildComponent (patternView);
 
     scaleNotice.setColour (Label::textColourId, attention);
     scaleNotice.setMinimumHorizontalScale (0.7f);
@@ -186,6 +196,18 @@ void MainComponent::setScale (notes::Scale scale)
         mlog::info ("ui: " + scaleNotice.getText());
 }
 
+bool MainComponent::patternMode() const
+{
+    return engine.sequencer().mode.load() == (int) StepSequencer::Mode::pattern;
+}
+
+void MainComponent::setMode (StepSequencer::Mode mode)
+{
+    engine.sequencer().mode = (int) mode;
+    mlog::info (String ("ui: ") + (mode == StepSequencer::Mode::pattern ? "Pattern" : "Simple") + " sequencer");
+    refreshPattern();
+}
+
 bool MainComponent::keyPressed (const KeyPress& key)
 {
     if (key != KeyPress::spaceKey)
@@ -205,6 +227,16 @@ void MainComponent::refreshPattern()
     gateSlider.setValue (seq.gate.load() * 100.0, dontSendNotification);
     scaleButton.setToggleState (whiteKeysOnly, dontSendNotification);
     scaleButton.setButtonText (whiteKeysOnly ? "C major / A minor (white keys)" : "Chromatic (all 12 notes)");
+
+    const bool pattern = patternMode();
+    modeButton.setToggleState (pattern, dontSendNotification);
+    modeButton.setButtonText (pattern ? "Pattern sequencer" : "Simple sequencer");
+    patternView.setVisible (pattern);
+    for (auto& column : steps)
+        for (Component* c : std::initializer_list<Component*> { &column.gate, &column.note, &column.velocity })
+            c->setVisible (! pattern);
+    patternView.refresh();
+    repaint();
 
     for (int i = 0; i < StepSequencer::numSteps; ++i)
     {
@@ -248,6 +280,13 @@ void MainComponent::refreshNote (int i)
 
 void MainComponent::refreshScaleNotice()
 {
+    if (patternMode())
+    {
+        scaleNotice.setText (patternView.getScaleNotice(), dontSendNotification);
+        scaleNotice.setTooltip (scaleNotice.getText());
+        return;
+    }
+
     const auto& seq = engine.sequencer();
     StringArray changed;
     for (int i = 0; i < StepSequencer::numSteps; ++i)
@@ -328,13 +367,14 @@ void MainComponent::refreshStatus()
 
 void MainComponent::changeListenerCallback (ChangeBroadcaster*)
 {
+    patternView.refresh();
     refreshPattern(); // also picks up a restored session
     refreshSlots();
 }
 
 void MainComponent::timerCallback()
 {
-    if (const int step = engine.sequencer().currentStep.load(); step != shownStep)
+    if (const int step = patternMode() ? -1 : engine.sequencer().currentStep.load(); step != shownStep)
     {
         shownStep = step;
         ++playheadRepaints;
@@ -342,7 +382,14 @@ void MainComponent::timerCallback()
     }
 
     if (++timerTicks % 10 == 0) // about three times a second
+    {
         refreshStatus();
+        refreshScaleNotice();
+
+        // A pattern can set its own tempo when it starts
+        if (const auto bpm = engine.sequencer().bpm.load(); std::abs (bpm - bpmSlider.getValue()) > 1e-9 && ! bpmSlider.isMouseButtonDown())
+            bpmSlider.setValue (bpm, dontSendNotification);
+    }
 }
 
 //==============================================================================
@@ -420,6 +467,9 @@ void MainComponent::paint (Graphics& g)
 {
     g.fillAll (background);
 
+    if (patternMode())
+        return;
+
     g.setColour (Colours::white.withAlpha (0.6f));
     g.setFont (FontOptions (13.0f));
     const auto noteRow = steps[0].note.getBounds();
@@ -462,6 +512,8 @@ void MainComponent::resized()
 
     area.removeFromTop (6);
     auto scaleRow = area.removeFromTop (28);
+    modeButton.setBounds (scaleRow.removeFromLeft (150));
+    scaleRow.removeFromLeft (12);
     scaleLabel.setBounds (scaleRow.removeFromLeft (50));
     scaleButton.setBounds (scaleRow.removeFromLeft (230));
     scaleRow.removeFromLeft (12);
@@ -473,6 +525,7 @@ void MainComponent::resized()
 
     area.removeFromTop (10);
     stepArea = area.removeFromTop (playheadStripHeight + 230);
+    patternView.setBounds (stepArea.withTrimmedTop (4));
     auto grid = stepArea.withTrimmedLeft (60).withTrimmedTop (playheadStripHeight);
     const int columnWidth = grid.getWidth() / StepSequencer::numSteps;
     for (auto& column : steps)

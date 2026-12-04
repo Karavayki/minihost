@@ -1,0 +1,294 @@
+#include "PatternPlayer.h"
+
+using namespace juce;
+using namespace pattern;
+
+namespace
+{
+    constexpr int64 never = std::numeric_limits<int64>::max();
+}
+
+PatternPlayer::PatternPlayer (std::atomic<double>& t, const std::atomic<int>& s, std::atomic<uint64>& n)
+    : tempo (t), scale (s), notesSent (n)
+{
+    decidedPass.fill (-1);
+}
+
+void PatternPlayer::setProject (const Project& p)
+{
+    project.publish (std::make_unique<Project> (p));
+}
+
+void PatternPlayer::prepare (double newSampleRate)
+{
+    sampleRate = newSampleRate > 0.0 ? newSampleRate : 44100.0;
+}
+
+double PatternPlayer::samplesPerStep (const Pattern& p) const
+{
+    return sampleRate * 60.0 / jlimit (20.0, 300.0, tempo.load()) / 4.0 / speeds[jlimit (0, numSpeeds - 1, p.speedIndex)];
+}
+
+double PatternPlayer::stepsAt (int64 sampleInPattern) const
+{
+    return anchorSteps + (double) (sampleInPattern - anchorSample) / anchorSamplesPerStep;
+}
+
+int64 PatternPlayer::sampleOf (double steps) const
+{
+    return anchorSample + (int64) std::ceil ((steps - anchorSteps) * anchorSamplesPerStep - 1e-6);
+}
+
+double PatternPlayer::swingOffset (const Pattern& p, int step) const
+{
+    // Swing delays every second step; at 50% the steps are evenly spaced
+    return step % 2 == 1 ? (jlimit (50, 80, p.swing) - 50) / 50.0 : 0.0;
+}
+
+double PatternPlayer::untilNextTrig (const Pattern& p, int step) const
+{
+    for (int distance = 1; distance < p.length; ++distance)
+        if (p.trigs[(size_t) ((step + distance) % p.length)].on)
+            return distance;
+    return p.length;
+}
+
+//==============================================================================
+void PatternPlayer::start()
+{
+    playing = project.acquire();
+    now = 0;
+    soundingNote = -1;
+    started = true;
+    chainPosition = -1;
+
+    int first = requestedPattern.load();
+    if (playing != nullptr && ! playing->chain.empty())
+    {
+        chainPosition = 0;
+        first = playing->chain.front();
+    }
+
+    activate (first, 0);
+}
+
+void PatternPlayer::activate (int patternIndex, int64 atSample)
+{
+    active = jlimit (0, numPatterns - 1, patternIndex);
+    activatedAt = atSample;
+    anchorSample = 0;
+    anchorSteps = 0.0;
+    previousResult = false;
+    decidedPass.fill (-1);
+
+    playingPattern = active;
+    requestedPattern = active;
+    currentPass = 1;
+
+    if (playing != nullptr)
+    {
+        const auto& p = playing->patterns[(size_t) active];
+        if (p.bpm > 0.0)
+            tempo = p.bpm;
+        anchorSamplesPerStep = samplesPerStep (p);
+    }
+}
+
+int PatternPlayer::nextPattern (bool advanceChain)
+{
+    // A pattern chosen in the GUI wins, and ends the chain
+    if (const int requested = requestedPattern.load(); requested != active)
+    {
+        if (advanceChain)
+            chainPosition = -1;
+        return requested;
+    }
+
+    if (playing != nullptr && chainPosition >= 0 && ! playing->chain.empty())
+    {
+        const int position = (chainPosition.load() + 1) % (int) playing->chain.size();
+        if (advanceChain)
+            chainPosition = position;
+        return playing->chain[(size_t) position];
+    }
+
+    return active;
+}
+
+void PatternPlayer::render (MidiBuffer& midi, int numSamples, int channel)
+{
+    playing = project.acquire();
+    if (playing == nullptr || ! started)
+        return;
+
+    const int64 blockStart = now, blockEnd = now + numSamples;
+
+    for (int64 from = blockStart; from < blockEnd;)
+    {
+        const auto& p = playing->patterns[(size_t) active];
+
+        // A tempo or speed change applies from here on, without moving the current position
+        if (const double spsNow = samplesPerStep (p); ! exactlyEqual (spsNow, anchorSamplesPerStep))
+        {
+            anchorSteps = stepsAt (from - activatedAt);
+            anchorSample = from - activatedAt;
+            anchorSamplesPerStep = spsNow;
+        }
+
+        // The pattern hands over at its next change point, if something else is due
+        int64 boundary = never;
+        if (nextPattern (false) != active || (chainPosition >= 0 && ! playing->chain.empty()))
+        {
+            const double change = p.changeSteps();
+            const double stepsNow = stepsAt (from - activatedAt);
+            const double nextChange = (std::floor (stepsNow / change + 1e-9) + 1.0) * change;
+            boundary = jmax (from + 1, activatedAt + sampleOf (nextChange));
+        }
+
+        const int64 to = jmin (blockEnd, boundary);
+        collectEvents (p, from, to, boundary);
+        playEvents (midi, blockStart, from, to, channel);
+        from = to;
+
+        if (to == boundary)
+            activate (nextPattern (true), boundary);
+    }
+
+    now = blockEnd;
+
+    const auto& p = playing->patterns[(size_t) active];
+    const double steps = jmax (0.0, stepsAt (jmax ((int64) 0, blockEnd - 1 - activatedAt)));
+    currentStep = (int) std::floor (steps) % p.length;
+    currentPass = (int) std::floor (steps / p.length) + 1;
+}
+
+void PatternPlayer::collectEvents (const Pattern& p, int64 from, int64 to, int64 boundary)
+{
+    numEvents = 0;
+    const int length = jlimit (1, maxSteps, p.length);
+
+    // How far back a retrig can still be sounding from
+    double longestRetrig = 0.0;
+    for (int step = 0; step < length; ++step)
+        if (const auto& t = p.trigs[(size_t) step]; t.on && t.retrig.on)
+            longestRetrig = jmax (longestRetrig, t.retrig.length > 0.0 ? t.retrig.length : untilNextTrig (p, step));
+
+    const double firstStep = stepsAt (from - activatedAt) - 2.0 - longestRetrig;
+    const double lastStep = stepsAt (to - activatedAt) + 2.0;
+    const double boundarySteps = boundary == never ? std::numeric_limits<double>::max() : stepsAt (boundary - activatedAt);
+
+    const int firstPass = jmax (0, (int) std::floor (firstStep / length));
+    const int lastPass = jmin (firstPass + 300, (int) std::floor (lastStep / length) + 1);
+
+    for (int pass = firstPass; pass <= lastPass; ++pass)
+    {
+        for (int step = 0; step < length; ++step)
+        {
+            const auto& t = p.trigs[(size_t) step];
+            const double nominal = (double) pass * length + step;
+            if (! t.on || nominal >= boundarySteps) // that step belongs after the change point
+                continue;
+
+            const double onset = nominal + swingOffset (p, step) + t.nudge / 24.0;
+            const double interval = retrigInterval (t.retrig.rateIndex);
+            const double span = t.retrig.on ? (t.retrig.length > 0.0 ? t.retrig.length : untilNextTrig (p, step)) : 0.0;
+            const int hits = t.retrig.on ? jmax (1, (int) std::ceil (span / interval - 1e-9)) : 1;
+
+            for (int hit = 0; hit < hits; ++hit)
+            {
+                auto sample = activatedAt + sampleOf (onset + hit * interval);
+                if (pass == 0 && sample < activatedAt)
+                    sample = activatedAt; // a first step nudged early plays at the start
+
+                if (sample < from || sample >= to || numEvents == (int) events.size())
+                    continue;
+
+                const int velocity = t.retrig.on ? (int) retrigVelocity (t.velocity, t.retrig.fade, hit * interval / span)
+                                                 : t.velocity;
+                const double hitLength = ! t.retrig.on ? t.length
+                                       : t.length > 0.0 ? jmin (t.length, interval) : interval;
+
+                events[(size_t) numEvents++] = { sample, step, pass, hit, t.note, velocity, hitLength };
+            }
+        }
+    }
+
+    // In time order; at the same sample, in step order
+    std::sort (events.begin(), events.begin() + numEvents, [] (const Event& a, const Event& b)
+    {
+        if (a.sample != b.sample) return a.sample < b.sample;
+        if (a.pass != b.pass)     return a.pass < b.pass;
+        if (a.step != b.step)     return a.step < b.step;
+        return a.hit < b.hit;
+    });
+}
+
+void PatternPlayer::playEvents (MidiBuffer& midi, int64 blockStart, int64 from, int64 to, int channel)
+{
+    const auto& p = playing->patterns[(size_t) active];
+    const auto noteScale = notes::scaleFromInt (scale.load());
+
+    for (int i = 0; i < numEvents; ++i)
+    {
+        const auto& e = events[(size_t) i];
+
+        if (soundingNote >= 0 && soundingUntil <= e.sample)
+            noteOff (midi, blockStart, jmax (from, soundingUntil), channel);
+
+        // The trig decides once whether it plays; its retrigs follow that decision
+        bool plays = false;
+        if (e.hit == 0)
+        {
+            const auto& condition = p.trigs[(size_t) e.step].condition;
+            if (condition.type == Condition::none)
+            {
+                plays = random.nextFloat() * 100.0f < (float) p.chance;
+            }
+            else
+            {
+                plays = evaluate (condition, { e.pass + 1, fill.load(), previousResult, random.nextFloat() });
+                if (updatesPrevious (condition.type))
+                    previousResult = plays;
+            }
+
+            decidedPass[(size_t) e.step] = e.pass;
+            decision[(size_t) e.step] = plays;
+        }
+        else
+        {
+            plays = decidedPass[(size_t) e.step] == e.pass && decision[(size_t) e.step];
+        }
+
+        if (! plays)
+            continue;
+
+        if (soundingNote >= 0)
+            noteOff (midi, blockStart, e.sample, channel);
+
+        soundingNote = notes::snap (e.note, noteScale, 0, notes::patternRange);
+        midi.addEvent (MidiMessage::noteOn (channel, soundingNote, (uint8) jlimit (1, 127, e.velocity)), (int) (e.sample - blockStart));
+        notesSent.fetch_add (1, std::memory_order_relaxed);
+        soundingUntil = e.length > 0.0 ? e.sample + jmax ((int64) 1, (int64) std::ceil (e.length * anchorSamplesPerStep - 1e-6))
+                                       : never;
+    }
+
+    if (soundingNote >= 0 && soundingUntil < to)
+        noteOff (midi, blockStart, jmax (from, soundingUntil), channel);
+}
+
+void PatternPlayer::noteOff (MidiBuffer& midi, int64 blockStart, int64 at, int channel)
+{
+    midi.addEvent (MidiMessage::noteOff (channel, soundingNote), (int) (at - blockStart));
+    soundingNote = -1;
+}
+
+void PatternPlayer::stop (MidiBuffer& midi, int channel)
+{
+    if (soundingNote >= 0)
+        midi.addEvent (MidiMessage::noteOff (channel, soundingNote), 0);
+
+    soundingNote = -1;
+    started = false;
+    currentStep = -1;
+    chainPosition = -1;
+}

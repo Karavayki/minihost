@@ -8,8 +8,16 @@
 // C0..C5 is MIDI 24..84.
 namespace notes
 {
-    constexpr int lowest = 24;  // C0
-    constexpr int highest = 84; // C5
+    struct Range
+    {
+        int lowest, highest;
+    };
+
+    constexpr Range simpleRange { 24, 84 };   // C0..C5, the Simple sequencer
+    constexpr Range patternRange { 24, 108 }; // C0..C7, the Pattern sequencer
+
+    constexpr int lowest = simpleRange.lowest;
+    constexpr int highest = simpleRange.highest;
 
     // C major and A minor use the same seven notes: the white keys.
     enum class Scale { chromatic = 0, whiteKeys = 1 };
@@ -62,13 +70,13 @@ namespace notes
         return isWhite[((note % 12) + 12) % 12];
     }
 
-    // Clamps a note to C0..C5, then moves it into the scale if needed: up one
+    // Clamps a note to the range, then moves it into the scale if needed: up one
     // semitone if direction > 0, otherwise down one. Every black key sits between
-    // two white keys and both ends of the range are C, so the result is always
+    // two white keys and both ends of each range are C, so the result is always
     // in range and in the scale.
-    inline int snap (int note, Scale s, int direction = 0)
+    inline int snap (int note, Scale s, int direction = 0, Range range = simpleRange)
     {
-        note = juce::jlimit (lowest, highest, note);
+        note = juce::jlimit (range.lowest, range.highest, note);
         if (inScale (note, s))
             return note;
         return direction > 0 ? note + 1 : note - 1;

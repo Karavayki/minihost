@@ -57,6 +57,8 @@ HostEngine::HostEngine (Options o) : options (std::move (o))
 
     // The graph hands this play head to every plugin. Without it JUCE's player
     // supplies one with no tempo or bar position, so tempo-synced plugins can't follow.
+    sequencerProcessor->patternPlayer().setProject (patterns);
+
     transport = std::make_unique<Transport> (*sequencerProcessor);
     transport->setSampleRate (options.offlineSampleRate);
     graph.setPlayHead (transport.get());
@@ -224,6 +226,7 @@ void HostEngine::timerCallback()
 {
     mlog::messageThreadTick();
     ++timerTicks;
+    sequencer().patternPlayer().collectGarbage();
 
     reportBadAudio();
 
@@ -295,6 +298,9 @@ void HostEngine::logHeartbeat (bool stateChanged)
                 + ", nonFinite=" + String (meter.nonFiniteSamples.load()) + "}"
                 + " seq{playing=" + String ((int) seq.playing.load()) + ", step=" + String (seq.currentStep.load())
                 + ", notes=" + String (notesSent) + " (+" + String (notesSent - notesAtLastHeartbeat) + ")"
+                + ", mode=" + String (seq.mode.load() == (int) StepSequencer::Mode::pattern
+                                          ? "pattern " + pattern::patternName (seq.patternPlayer().playingPattern.load())
+                                          : String ("simple"))
                 + ", bpm=" + String (seq.bpm.load()) + ", scale=" + notes::scaleName (notes::scaleFromInt (seq.scale.load())) + "}"
                 + " chain{" + chain + "}");
 
@@ -620,6 +626,11 @@ void HostEngine::clearRejected()
     sendChangeMessage();
 }
 
+void HostEngine::patternsChanged()
+{
+    sequencer().patternPlayer().setProject (patterns);
+}
+
 //==============================================================================
 void HostEngine::saveSession()
 {
@@ -629,6 +640,9 @@ void HostEngine::saveSession()
     root.setAttribute ("gate", seq.gate.load());
     root.setAttribute ("channel", seq.midiChannel.load());
     root.setAttribute ("scale", seq.scale.load());
+    root.setAttribute ("mode", seq.mode.load() == (int) StepSequencer::Mode::pattern ? "pattern" : "simple");
+    root.setAttribute ("pattern", seq.patternPlayer().requestedPattern.load());
+    root.addChildElement (patterns.toXml().release());
 
     auto* steps = root.createNewChildElement ("Steps");
     for (auto& step : seq.steps)
@@ -702,6 +716,13 @@ void HostEngine::restoreSession()
     seq.gate = xml->getDoubleAttribute ("gate", 0.5);
     seq.midiChannel = xml->getIntAttribute ("channel", 1);
     seq.scale = xml->getIntAttribute ("scale") == 1 ? 1 : 0;
+    seq.mode = (int) (xml->getStringAttribute ("mode") == "pattern" ? StepSequencer::Mode::pattern : StepSequencer::Mode::simple);
+    seq.patternPlayer().requestedPattern = jlimit (0, pattern::numPatterns - 1, xml->getIntAttribute ("pattern"));
+    if (auto* patternsXml = xml->getChildByName ("Patterns"))
+        patterns.fromXml (*patternsXml);
+    else
+        patterns = pattern::Project();
+    patternsChanged();
 
     if (auto* steps = xml->getChildByName ("Steps"))
     {

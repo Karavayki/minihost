@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(MiniHost VERSION 0.3.0 LANGUAGES C CXX)
+project(MiniHost VERSION 0.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,7 +15,10 @@ set(MINIHOST_CORE_SOURCES
     Source/PluginValidator.cpp
     Source/HostEngine.cpp
     Source/MainComponent.cpp
-    Source/PluginListView.cpp)
+    Source/PluginListView.cpp
+    Source/Pattern.cpp
+    Source/PatternPlayer.cpp
+    Source/PatternView.cpp)
 
 set(MINIHOST_DEFINES
     JUCE_PLUGINHOST_VST3=1
@@ -81,6 +84,7 @@ if(MINIHOST_BUILD_TESTS)
     target_sources(MiniHostTests PRIVATE
         Tests/TestMain.cpp
         Tests/UnitTests.cpp
+        Tests/PatternTests.cpp
         Tests/IntegrationTests.cpp
         Tests/GuiE2ETests.cpp
         ${MINIHOST_CORE_SOURCES})

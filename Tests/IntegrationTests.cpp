@@ -382,6 +382,40 @@ public:
             expectEquals (engine.getNumConnections(), 0);
         }
 
+        beginTest ("the Pattern sequencer plays a real synth: notes, retrigs and a chain");
+        {
+            HostEngine engine (offline (scanDir));
+            const auto synth = testutil::pickPlugin (engine.knownPlugins, true, testutil::preferredSynths());
+            expect (synth.has_value());
+            if (synth)
+            {
+                engine.loadPlugin (0, *synth);
+                expect (waitForLoads (engine));
+
+                auto& project = engine.patternProject();
+                for (int step = 0; step < 16; step += 2)
+                    project.patterns[0].trigs[(size_t) step] = { true, 48 + step, 110 };
+                project.patterns[0].trigs[6].retrig = { true, 12, 2.0, -64 };
+                project.patterns[1].length = 8;
+                project.patterns[1].trigs[0] = { true, 72, 120, 4.0 };
+                project.chain = { 0, 1 };
+                engine.patternsChanged();
+
+                auto& seq = engine.sequencer();
+                seq.mode = (int) StepSequencer::Mode::pattern;
+                seq.bpm = 120.0;
+                const auto notesBefore = seq.notesSent.load();
+                seq.playing = true;
+                const float peak = renderSeconds (engine, 4.0); // pattern 0 (2 s), pattern 1 (1 s), pattern 0 again
+                const int notes = (int) (seq.notesSent.load() - notesBefore);
+
+                logMessage ("    " + String (notes) + " notes, peak " + String (Decibels::gainToDecibels (peak), 1) + " dB");
+                expect (peak > 0.001f, "audible");
+                expectEquals (notes, 8 + 3 + 1 + 4 + 3, "A: 8 trigs and 3 retrigs; B: 1 note; A again for 8 steps: 4 trigs and 3 retrigs");
+                expectEquals ((int) engine.meter.nonFiniteSamples.load(), 0);
+            }
+        }
+
         beginTest ("the saved chain comes back after a restart, and plays");
         {
             HostEngine engine (offline (scanDir));

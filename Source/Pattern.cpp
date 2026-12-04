@@ -1,0 +1,231 @@
+#include "Pattern.h"
+
+using namespace juce;
+
+namespace pattern
+{
+    bool evaluate (const TrigCondition& c, const ConditionContext& context)
+    {
+        switch (c.type)
+        {
+            case Condition::none:     return true;
+            case Condition::fill:     return context.fill;
+            case Condition::notFill:  return ! context.fill;
+            case Condition::pre:      return context.previousResult;
+            case Condition::notPre:   return ! context.previousResult;
+            case Condition::first:    return context.pass == 1;
+            case Condition::notFirst: return context.pass != 1;
+            case Condition::percent:  return context.random * 100.0f < (float) c.percent;
+            case Condition::ratio:
+            {
+                const int b = jlimit (1, 8, c.b);
+                const int a = jlimit (1, b, c.a);
+                return (context.pass - 1) % b == a - 1;
+            }
+        }
+        return true;
+    }
+
+    bool updatesPrevious (Condition c)
+    {
+        return c != Condition::none && c != Condition::pre && c != Condition::notPre;
+    }
+
+    String describe (const TrigCondition& c)
+    {
+        switch (c.type)
+        {
+            case Condition::none:     return "None";
+            case Condition::fill:     return "Fill";
+            case Condition::notFill:  return "Not fill";
+            case Condition::pre:      return "Previous";
+            case Condition::notPre:   return "Not previous";
+            case Condition::first:    return "First";
+            case Condition::notFirst: return "Not first";
+            case Condition::percent:  return String (c.percent) + "%";
+            case Condition::ratio:    return String (c.a) + ":" + String (c.b);
+        }
+        return {};
+    }
+
+    float retrigVelocity (int velocity, int fade, double position)
+    {
+        const auto amount = (double) jlimit (-128, 127, fade) / 128.0;
+        const auto t = jlimit (0.0, 1.0, position);
+        const auto scale = amount < 0.0 ? 1.0 + amount * t           // fade out towards 1 + amount
+                                        : (1.0 - amount) + amount * t; // fade in from 1 - amount
+        return (float) jlimit (1.0, 127.0, std::round (velocity * scale));
+    }
+
+    String speedName (int speedIndex)
+    {
+        static const char* names[] = { "1/8x", "1/4x", "1/2x", "3/4x", "1x", "3/2x", "2x" };
+        return names[jlimit (0, numSpeeds - 1, speedIndex)];
+    }
+
+    const std::vector<double>& lengthChoices()
+    {
+        static const std::vector<double> choices { 0.125, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, infinite };
+        return choices;
+    }
+
+    String lengthName (double steps)
+    {
+        if (steps <= 0.0)
+            return "Infinite";
+        if (exactlyEqual (steps, std::floor (steps)))
+            return String ((int) steps) + (exactlyEqual (steps, 1.0) ? " step" : " steps");
+        return String (steps, 3).trimCharactersAtEnd ("0") + " steps";
+    }
+
+    //==============================================================================
+    bool Pattern::isEmpty() const
+    {
+        for (auto& t : trigs)
+            if (t.on)
+                return false;
+        return true;
+    }
+
+    void Pattern::setLength (int newLength)
+    {
+        newLength = jlimit (1, maxSteps, newLength);
+        const int oldPages = (length + stepsPerPage - 1) / stepsPerPage;
+        const int newPages = (newLength + stepsPerPage - 1) / stepsPerPage;
+
+        // Growing to new pages copies the existing pages into them, repeating
+        for (int page = oldPages; page < newPages; ++page)
+            for (int i = 0; i < stepsPerPage; ++i)
+                trigs[(size_t) (page * stepsPerPage + i)] = trigs[(size_t) ((page % oldPages) * stepsPerPage + i)];
+
+        length = newLength;
+    }
+
+    bool Pattern::operator== (const Pattern& o) const
+    {
+        return trigs == o.trigs && length == o.length && speedIndex == o.speedIndex && changeLength == o.changeLength
+            && exactlyEqual (bpm, o.bpm) && swing == o.swing && chance == o.chance;
+    }
+
+    //==============================================================================
+    namespace
+    {
+        void writeTrig (XmlElement& e, const Trig& t)
+        {
+            e.setAttribute ("note", t.note);
+            e.setAttribute ("vel", t.velocity);
+            e.setAttribute ("len", t.length);
+            if (t.nudge != 0)                          e.setAttribute ("nudge", t.nudge);
+            if (t.condition.type != Condition::none)
+            {
+                e.setAttribute ("cond", (int) t.condition.type);
+                e.setAttribute ("pct", t.condition.percent);
+                e.setAttribute ("a", t.condition.a);
+                e.setAttribute ("b", t.condition.b);
+            }
+            if (! (t.retrig == Retrig()))
+            {
+                e.setAttribute ("rtOn", t.retrig.on);
+                e.setAttribute ("rtRate", t.retrig.rateIndex);
+                e.setAttribute ("rtLen", t.retrig.length);
+                e.setAttribute ("rtFade", t.retrig.fade);
+            }
+        }
+
+        Trig readTrig (const XmlElement& e)
+        {
+            Trig t;
+            t.on = true;
+            t.note = jlimit (0, 127, e.getIntAttribute ("note", 60));
+            t.velocity = jlimit (1, 127, e.getIntAttribute ("vel", 100));
+            t.length = e.getDoubleAttribute ("len", 1.0);
+            t.nudge = jlimit (-maxNudge, maxNudge, e.getIntAttribute ("nudge"));
+            t.condition.type = (Condition) jlimit (0, (int) Condition::ratio, e.getIntAttribute ("cond"));
+            t.condition.percent = jlimit (1, 99, e.getIntAttribute ("pct", 50));
+            t.condition.b = jlimit (1, 8, e.getIntAttribute ("b", 2));
+            t.condition.a = jlimit (1, t.condition.b, e.getIntAttribute ("a", 1));
+            t.retrig.on = e.getBoolAttribute ("rtOn");
+            t.retrig.rateIndex = jlimit (0, numRetrigRates - 1, e.getIntAttribute ("rtRate", 9));
+            t.retrig.length = e.getDoubleAttribute ("rtLen", 1.0);
+            t.retrig.fade = jlimit (-128, 127, e.getIntAttribute ("rtFade"));
+            return t;
+        }
+    }
+
+    std::unique_ptr<XmlElement> Project::toXml() const
+    {
+        auto xml = std::make_unique<XmlElement> ("Patterns");
+        const Pattern defaults;
+
+        for (int i = 0; i < numPatterns; ++i)
+        {
+            const auto& p = patterns[(size_t) i];
+            if (p == defaults)
+                continue; // only patterns that were changed are written
+
+            auto* pe = xml->createNewChildElement ("Pattern");
+            pe->setAttribute ("index", i);
+            pe->setAttribute ("length", p.length);
+            pe->setAttribute ("speed", p.speedIndex);
+            pe->setAttribute ("change", p.changeLength);
+            pe->setAttribute ("bpm", p.bpm);
+            pe->setAttribute ("swing", p.swing);
+            pe->setAttribute ("chance", p.chance);
+
+            for (int s = 0; s < maxSteps; ++s)
+            {
+                if (p.trigs[(size_t) s].on)
+                {
+                    auto* te = pe->createNewChildElement ("Trig");
+                    te->setAttribute ("step", s);
+                    writeTrig (*te, p.trigs[(size_t) s]);
+                }
+            }
+        }
+
+        if (! chain.empty())
+        {
+            StringArray indices;
+            for (int i : chain)
+                indices.add (String (i));
+            xml->setAttribute ("chain", indices.joinIntoString (" "));
+        }
+
+        return xml;
+    }
+
+    void Project::fromXml (const XmlElement& xml)
+    {
+        *this = Project();
+
+        for (auto* pe : xml.getChildWithTagNameIterator ("Pattern"))
+        {
+            const int index = pe->getIntAttribute ("index", -1);
+            if (! isPositiveAndBelow (index, numPatterns))
+                continue;
+
+            auto& p = patterns[(size_t) index];
+            p.length = jlimit (1, maxSteps, pe->getIntAttribute ("length", 16));
+            p.speedIndex = jlimit (0, numSpeeds - 1, pe->getIntAttribute ("speed", normalSpeed));
+            p.changeLength = jlimit (0, 1024, pe->getIntAttribute ("change"));
+            p.bpm = jlimit (0.0, 300.0, pe->getDoubleAttribute ("bpm"));
+            p.swing = jlimit (50, 80, pe->getIntAttribute ("swing", 50));
+            p.chance = jlimit (0, 100, pe->getIntAttribute ("chance", 100));
+
+            for (auto* te : pe->getChildWithTagNameIterator ("Trig"))
+                if (const int step = te->getIntAttribute ("step", -1); isPositiveAndBelow (step, maxSteps))
+                    p.trigs[(size_t) step] = readTrig (*te);
+        }
+
+        for (auto& token : StringArray::fromTokens (xml.getStringAttribute ("chain"), " ", ""))
+            if (const int index = token.getIntValue(); isPositiveAndBelow (index, numPatterns) && (int) chain.size() < maxChainLength)
+                chain.push_back (index);
+    }
+
+    String patternName (int index)
+    {
+        index = jlimit (0, numPatterns - 1, index);
+        return String::charToString ((juce_wchar) ('A' + index / patternsPerBank))
+             + String (index % patternsPerBank + 1).paddedLeft ('0', 2);
+    }
+}

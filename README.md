@@ -1,7 +1,8 @@
 # MiniHost
 
-A small Linux plugin host. It plays one synth through up to five effects, driven by an
-8-step sequencer. It hosts VST3 and LV2 plugins and is built with JUCE 8.
+A small Linux plugin host. It plays one synth through up to five effects, driven by a
+simple 8-step sequencer or a more complex pattern sequencer, both inspired by popular
+hardware sequencers. It hosts VST3 and LV2 plugins and is built with JUCE 8.
 
 ```
 step sequencer --MIDI--> synth -> FX 1 -> FX 2 -> FX 3 -> FX 4 -> FX 5 -> audio out
@@ -44,6 +45,32 @@ cmake --build build
 
 MiniHost saves the pattern, the plugins and their settings when you quit, and restores
 them when you start it again.
+
+### Pattern sequencer
+
+The button left of **Notes** switches between the **Simple sequencer** (the 8 knobs) and
+the **Pattern sequencer**. Both keep their notes when you switch. The Pattern sequencer
+plays one track on the synth and sends it notes, velocities, note lengths and clock,
+nothing else.
+
+- **Patterns:** 96 of them, in banks **A** to **F** with **1** to **16** in each. Choosing a
+  pattern while playing queues it: it starts when the current pattern ends, or after
+  **Change** steps if set. **Add** builds a chain of up to 64 patterns that plays in turn
+  and loops; choosing a pattern by hand ends the chain.
+- **Pattern settings:** up to 64 **Steps** in pages of 16 (making a pattern longer copies
+  its pages), **Speed** from 1/8x to 2x, **Tempo** (a pattern can set its own),
+  **Swing** and **Chance**.
+- **Steps:** click an empty step to add a trig, click a trig to select it, and click the
+  selected trig again to remove it. The selected step's settings sit below the grid:
+  - **Note** (C0 to C7), **Vel** and **Length**: 1/8 step to 128 steps, or infinite, which holds until the next note;
+  - **Nudge**, for micro-timing in 1/24ths of a step;
+  - **Condition**: Fill, Not fill, Previous, Not previous, First, Not first, a percentage
+    chance, or A:B, which plays on pass A of every B;
+  - **Retrig**, with rate, length and velocity fade.
+- **Fill** turns Fill mode on while held; **Latch** keeps it on.
+
+The Chromatic / C major-A minor switch applies to both sequencers. Steps whose sharp is
+replaced show their note in amber.
 
 ### Tempo sync
 
@@ -113,7 +140,7 @@ working.
 
 | Suite | Checks |
 |---|---|
-| `unit` | The sequencer's timing and MIDI clock are identical at every buffer size, plugins in the engine see the tempo and beat position, gate and tempo are exact, notes never stick, notes stay within C0 to C5 and in the scale, note names parse, the sample guard works, and sessions save and load |
+| `unit` | Both sequencers' timing and MIDI clock are identical at every buffer size; the Pattern sequencer's nudge, swing, speed, lengths, retrigs, chance, every trig condition, Fill, queued patterns, chains and pattern tempo play as specified; plugins in the engine see the tempo and beat position, gate and tempo are exact, notes never stick, notes stay within C0 to C5 and in the scale, note names parse, the sample guard works, and sessions save and load |
 | `integration` | The scanner survives plugins built to crash and to hang (`Tests/fixtures`), the test run rejects LV2 plugins built to crash, hang and output NaN, every installed plugin that passes loads and plays without invalid output, a NaN plugin is contained in its slot, a synth with five effects plays, sessions restore, scan results are saved the moment a scan finishes, and parallel test runs give the same verdicts as one at a time |
 | `gui_e2e` | With a real window, audio device and plugins: scanning doesn't block the window, Play moves the playhead through all eight steps (checked on screen) and makes sound, steps, knobs, tempo, the scale switch and its amber markers, Bypass, Space, and plugin editors all work, and the UI never stalls |
 | `app_smoke` | The `MiniHost` program itself starts, quits cleanly, restores its session, and plays a session with real plugins |
@@ -132,7 +159,11 @@ past 240 seconds, or a UI frozen for 30 seconds in the GUI test, stops the run w
 
 | Path | What it does |
 |---|---|
-| `Source/StepSequencer.h` | Turns the pattern into MIDI notes and MIDI clock inside the audio callback, timed to the sample |
+| `Source/StepSequencer.h` | The sequencer node: MIDI clock, Play and Stop, and the Simple sequencer; hands notes over to the active player |
+| `Source/Pattern.*` | The Pattern sequencer's data: trigs, patterns, chains, conditions, save and load |
+| `Source/PatternPlayer.*` | Plays patterns on the audio thread, timed to the sample |
+| `Source/PatternView.*` | The Pattern sequencer's screen |
+| `Source/NotePlayer.h`, `Source/SnapshotSlot.h` | The player interface, and the lock-free hand-over of edits to the audio thread |
 | `Source/Transport.h` | The play head plugins read: tempo, time signature, beat position, play state |
 | `Source/Notes.h` | Note names, the C0 to C5 range and the two scales |
 | `Source/HostEngine.*` | Audio device, plugin chain, plugin loading, scanning, session, heartbeat log |

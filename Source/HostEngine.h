@@ -39,6 +39,11 @@ public:
     juce::KnownPluginList knownPlugins;
 
     StepSequencer& sequencer()          { return *sequencerProcessor; }
+
+    // The Pattern sequencer's patterns. Edit them here, then call patternsChanged()
+    // so the audio thread plays the new version.
+    pattern::Project& patternProject()  { return patterns; }
+    void patternsChanged();
     const Options& getOptions() const   { return options; }
 
     //==============================================================================
@@ -146,6 +151,7 @@ private:
     juce::AudioProcessorGraph::Node::Ptr audioOutNode, midiInNode, sequencerNode;
     StepSequencer* sequencerProcessor = nullptr; // owned by the graph
 
+    pattern::Project patterns;
     std::array<Slot, numSlots> slots;
     RejectedPlugins rejected;
     std::unique_ptr<juce::PropertiesFile> settings;

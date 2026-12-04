@@ -1,0 +1,99 @@
+#pragma once
+
+#include "NotePlayer.h"
+#include "Pattern.h"
+#include "SnapshotSlot.h"
+#include "Notes.h"
+#include <juce_core/juce_core.h>
+
+// Plays the Pattern sequencer: one track of up to 64 steps, with per-trig note,
+// velocity, length, micro-timing, retrigs and conditions, track swing and chance,
+// Fill mode, queued pattern changes and chains.
+//
+// The GUI edits a pattern::Project and publishes a copy with setProject(); the audio
+// thread plays from the newest copy. Event times are computed from sample counts
+// rather than accumulated per block, so timing is the same for any buffer size.
+class PatternPlayer final : public NotePlayer
+{
+public:
+    // tempo and scale are the sequencer node's; a pattern with its own tempo sets it
+    PatternPlayer (std::atomic<double>& tempo, const std::atomic<int>& scale, std::atomic<juce::uint64>& notesSent);
+
+    //==============================================================================
+    // Message thread
+    void setProject (const pattern::Project&);
+    void collectGarbage() { project.collect(); }
+
+    // The pattern to play: when stopped it's where Play starts; while playing it
+    // takes over at the current pattern's change point
+    std::atomic<int> requestedPattern { 0 };
+    std::atomic<bool> fill { false };
+
+    // State for the GUI, written by the audio thread
+    std::atomic<int> playingPattern { 0 };
+    std::atomic<int> currentStep { -1 };
+    std::atomic<int> currentPass { 0 };
+    std::atomic<int> chainPosition { -1 }; // index into the chain, or -1 when no chain plays
+
+    //==============================================================================
+    void prepare (double sampleRate) override;
+    void start() override;
+    void render (juce::MidiBuffer&, int numSamples, int channel) override;
+    void stop (juce::MidiBuffer&, int channel) override;
+    int getCurrentStep() const override { return currentStep.load(); }
+
+    // For tests: makes chance and percentage conditions repeatable
+    void setRandomSeed (juce::int64 seed) { random.setSeed (seed); }
+
+private:
+    struct Event
+    {
+        juce::int64 sample;   // since Play was pressed
+        int step, pass, hit;  // hit 0 is the trig itself, 1.. are its retrigs
+        int note, velocity;
+        double length;        // in steps, or pattern::infinite
+    };
+
+    void activate (int patternIndex, juce::int64 atSample);
+    int nextPattern (bool advanceChain);
+    double samplesPerStep (const pattern::Pattern&) const;
+    double stepsAt (juce::int64 sampleInPattern) const;
+    juce::int64 sampleOf (double steps) const;
+    double swingOffset (const pattern::Pattern&, int step) const;
+    double untilNextTrig (const pattern::Pattern&, int step) const;
+    void collectEvents (const pattern::Pattern&, juce::int64 from, juce::int64 to, juce::int64 boundary);
+    void playEvents (juce::MidiBuffer&, juce::int64 blockStart, juce::int64 from, juce::int64 to, int channel);
+    void noteOff (juce::MidiBuffer&, juce::int64 blockStart, juce::int64 at, int channel);
+
+    std::atomic<double>& tempo;
+    const std::atomic<int>& scale;
+    std::atomic<juce::uint64>& notesSent;
+
+    SnapshotSlot<pattern::Project> project;
+    const pattern::Project* playing = nullptr; // the copy used for this block
+
+    double sampleRate = 44100.0;
+    juce::Random random;
+
+    // Position. Sample counts are since Play was pressed; steps are since the
+    // current pattern started. stepsAt() maps one to the other.
+    juce::int64 now = 0;               // first sample of the next block
+    juce::int64 activatedAt = 0;       // when the current pattern started
+    juce::int64 anchorSample = 0;      // sampleInPattern where anchorSteps was measured
+    double anchorSteps = 0.0;
+    double anchorSamplesPerStep = 1.0;
+    int active = 0;
+    bool started = false;
+
+    // Monophonic: one note sounds at a time
+    int soundingNote = -1;
+    juce::int64 soundingUntil = 0;     // std::numeric_limits<int64>::max() for infinite
+
+    // Conditions: the previous result on this track, and each step's latest decision
+    bool previousResult = false;
+    std::array<int, pattern::maxSteps> decidedPass {};
+    std::array<bool, pattern::maxSteps> decision {};
+
+    std::array<Event, 512> events;
+    int numEvents = 0;
+};

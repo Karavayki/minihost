@@ -2,6 +2,7 @@
 
 #include "HostEngine.h"
 #include "ToolWindow.h"
+#include "PatternView.h"
 
 // Knob for a step's note. Values are MIDI note numbers from C0 to C5. In
 // C major / A minor mode, turning the knob or typing a note lands on white keys only.
@@ -9,13 +10,14 @@ class NoteKnob final : public juce::Slider
 {
 public:
     std::function<notes::Scale()> getScale = [] { return notes::Scale::chromatic; };
+    notes::Range range = notes::simpleRange;
 
     // Mouse drags, the scroll wheel and typed values all go through this.
     // Public so the GUI tests can take the same path.
     double snapValue (double attempted, DragMode) override
     {
         const int target = juce::roundToInt (attempted);
-        return notes::snap (target, getScale(), target > juce::roundToInt (getValue()) ? 1 : -1);
+        return notes::snap (target, getScale(), target > juce::roundToInt (getValue()) ? 1 : -1, range);
     }
 };
 
@@ -35,6 +37,8 @@ public:
     juce::Button& getPlayButton()                   { return playButton; }
     juce::Button& getScanButton()                   { return scanButton; }
     juce::Button& getScaleButton()                  { return scaleButton; }
+    juce::Button& getModeButton()                   { return modeButton; }
+    PatternView& getPatternView()                   { return patternView; }
     juce::Button& getStepButton (int step)          { return steps[(size_t) step].gate; }
     NoteKnob& getNoteKnob (int step)                { return steps[(size_t) step].note; }
     juce::Slider& getVelocityKnob (int step)        { return steps[(size_t) step].velocity; }
@@ -76,6 +80,8 @@ private:
     void refreshStatus();
     void setPlaying (bool);
     void setScale (notes::Scale);
+    void setMode (StepSequencer::Mode);
+    bool patternMode() const;
     void showSlotMenu (int slot);
     void showPluginList();
     void showAudioSettings();
@@ -84,13 +90,14 @@ private:
     juce::TooltipWindow tooltips { this, 400 };
 
     juce::TextButton playButton { "Play" }, scanButton { "Scan plugins" }, pluginListButton { "Plugin list..." },
-                     audioButton { "Audio setup..." }, scaleButton;
+                     audioButton { "Audio setup..." }, scaleButton, modeButton;
     juce::Slider bpmSlider, gateSlider;
     juce::Label bpmLabel { {}, "BPM" }, gateLabel { {}, "Gate" }, scaleLabel { {}, "Notes" },
                 scaleNotice, status, audioStatus;
 
     std::array<StepColumn, StepSequencer::numSteps> steps;
     std::array<SlotRow, HostEngine::numSlots> slots;
+    PatternView patternView;
     std::unique_ptr<ToolWindow> pluginListWindow, audioSettingsWindow;
 
     juce::Rectangle<int> stepArea; // the step columns plus the playhead strip above them
