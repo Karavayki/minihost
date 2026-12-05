@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(MiniHost VERSION 0.4.0 LANGUAGES C CXX)
+project(MiniHost VERSION 2.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -118,7 +118,7 @@ if(MINIHOST_BUILD_TESTS)
     add_test(NAME integration COMMAND ${TEST_BIN} --category integration --out ${TEST_OUT}/integration)
     add_test(NAME gui_e2e     COMMAND ${TEST_BIN} --category gui         --out ${TEST_OUT}/gui)
     add_test(NAME app_smoke   COMMAND ${CMAKE_SOURCE_DIR}/Tests/smoke_app.sh
-                                      $<TARGET_FILE:MiniHost> ${TEST_OUT}/smoke)
+                                      $<TARGET_FILE:MiniHost> ${TEST_OUT}/smoke ${PROJECT_VERSION})
 
     # Outer limits only: the test runner gives up on a stuck test section after 240 s,
     # and on a UI frozen for 30 s during the GUI test.

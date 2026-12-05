@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 # Smoke test of the real MiniHost binary.
-#   1) First start: the window opens, the audio device starts, it quits cleanly and saves a session.
+#   1) First start: it logs the version it was built as, the window opens, the audio device
+#      starts, it quits cleanly and saves a session.
 #   2) Second start: it restores that session and quits cleanly.
 #   3) With the session the GUI test leaves behind (real plugins): it restores it,
 #      presses Play, and the log shows notes sent and sound at the output.
-# Usage: smoke_app.sh <MiniHost binary> <output dir>
+# Usage: smoke_app.sh <MiniHost binary> <output dir> <version, as in CMakeLists.txt>
 set -u
+if [ $# -ne 3 ]; then
+    echo "usage: $0 <MiniHost binary> <output dir> <version>"
+    exit 2
+fi
 APP="$1"
 OUT="$2"
+VERSION="$3"
 LOG="$OUT/minihost.log"
 GUI_DATA="$(dirname "$OUT")/gui/gui-data"
 
@@ -34,6 +40,7 @@ check_clean() {
 echo "== smoke 1: fresh start"
 run --quit-after 4; rc=$?
 [ $rc -eq 0 ] || fail "run 1 exit code $rc"
+grep -qF "app: MiniHost $VERSION starting" "$LOG" || fail "run 1: the log doesn't say MiniHost $VERSION is starting"
 grep -q "audio: device started" "$LOG" || fail "run 1: the audio device never started"
 check_clean "run 1"
 [ -f "$OUT/session.xml" ] || fail "run 1: no session.xml saved"

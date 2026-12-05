@@ -1,6 +1,6 @@
 # MiniHost v2: the pattern sequencer
 
-Status: all three phases are built.
+Status: all three phases are built, and released as v2.0.0.
 
 ## Goal
 
