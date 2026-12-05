@@ -26,6 +26,7 @@ class StepSequencer final : public juce::AudioProcessor
 public:
     static constexpr int numSteps = 8;
     enum class Mode { simple = 0, pattern = 1 };
+    static juce::String modeName (Mode m) { return m == Mode::pattern ? "Pattern" : "Simple"; }
 
     struct Step
     {

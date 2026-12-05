@@ -12,6 +12,12 @@ namespace
     {
         return gain > 0.0f ? String (Decibels::gainToDecibels (gain), 1) + " dB" : String ("-inf dB");
     }
+
+    // "1 plugin", "3 plugins"
+    String countOf (int64 n, const String& noun)
+    {
+        return String (n) + " " + noun + (n == 1 ? "" : "s");
+    }
 }
 
 //==============================================================================
@@ -871,26 +877,29 @@ void HostEngine::restoreSession()
     if (auto* patternsXml = xml->getChildByName ("Patterns"))
         patterns.fromXml (*patternsXml);
     else
+    {
         patterns = pattern::Project();
+        mlog::info ("session: saved before v2, so it has no patterns; they all start empty");
+    }
     patternsChanged();
     patternEditing.setSavedState (patterns); // Reload goes back to this
 
+    int stepsRead = 0;
     if (auto* steps = xml->getChildByName ("Steps"))
     {
-        int i = 0;
         for (auto* e : steps->getChildWithTagNameIterator ("Step"))
         {
-            if (i == StepSequencer::numSteps)
+            if (stepsRead == StepSequencer::numSteps)
                 break;
 
-            auto& step = seq.steps[(size_t) i++];
+            auto& step = seq.steps[(size_t) stepsRead++];
             step.on = e->getBoolAttribute ("on");
             step.note = notes::snap (e->getIntAttribute ("note", 60), notes::Scale::chromatic); // into C0..C5, sharps kept
             step.velocity = jlimit (1, 127, e->getIntAttribute ("velocity", 100));
         }
     }
 
-    int restored = 0;
+    int loadsStarted = 0;
     for (auto* e : xml->getChildWithTagNameIterator ("Slot"))
     {
         const int slot = e->getIntAttribute ("index", -1);
@@ -916,9 +925,12 @@ void HostEngine::restoreSession()
             state.fromBase64Encoding (stateXml->getAllSubText());
 
         loadPlugin (slot, desc, state, e->getBoolAttribute ("bypassed"));
-        ++restored;
+        ++loadsStarted;
     }
 
-    mlog::info ("session: restored the pattern and " + String (restored) + " plugins");
+    const auto patternsWithTrigs = std::count_if (patterns.patterns.begin(), patterns.patterns.end(),
+                                                  [] (const pattern::Pattern& p) { return ! p.isEmpty(); });
+    mlog::info ("session: restored " + countOf (stepsRead, "step") + ", " + countOf (patternsWithTrigs, "pattern") + " with trigs and the "
+                + StepSequencer::modeName ((StepSequencer::Mode) seq.mode.load()) + " sequencer; loading " + countOf (loadsStarted, "plugin"));
     sendChangeMessage();
 }

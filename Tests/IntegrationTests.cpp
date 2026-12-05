@@ -3,6 +3,8 @@
 #include "TestHelpers.h"
 #include "HostEngine.h"
 #include "PluginScanner.h"
+#include "V1Session.h"
+#include <sstream>
 
 using namespace juce;
 
@@ -46,6 +48,31 @@ namespace
             if (f->getName() == name)
                 return f;
         return nullptr;
+    }
+
+    // A parameter of a DPF plugin (Nekobi, the ZAM plugins) as a session's <Slot> stores it.
+    // <State> holds JUCE's VST3 state; its <IComponent> is the plugin's own: names and values
+    // separated by nulls, between __dpf_parameters_begin__ and __dpf_parameters_end__.
+    String dpfParameter (const XmlElement& slot, const String& name)
+    {
+        MemoryBlock state, component;
+        state.fromBase64Encoding (slot.getChildElementAllSubText ("State", {}));
+        if (const auto vst3 = AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize()))
+            component.fromBase64Encoding (vst3->getChildElementAllSubText ("IComponent", {}));
+
+        std::istringstream bytes (std::string (static_cast<const char*> (component.getData()), component.getSize()));
+        std::vector<std::string> fields;
+        for (std::string field; std::getline (bytes, field, '\0');)
+            fields.push_back (field);
+
+        const auto begin = std::find (fields.begin(), fields.end(), "__dpf_parameters_begin__");
+        const auto end = std::find (begin, fields.end(), "__dpf_parameters_end__");
+        if (end == fields.end())
+            return {};
+        for (auto it = std::next (begin); std::distance (it, end) >= 2; it += 2)
+            if (*it == name.toStdString())
+                return String (*std::next (it));
+        return {};
     }
 
     const File fixtureDir { MINIHOST_FIXTURE_DIR };
@@ -580,6 +607,61 @@ public:
                 expect (waitForLoads (engine));
                 expectEquals (engine.getSlotName (0), synth->name, engine.getLastError());
             }
+        }
+
+        beginTest ("a session saved by MiniHost 1.0.0 opens with its plugins and their settings, and plays its steps");
+        {
+            const auto dir = testutil::freshDir ("v1-session");
+            const auto file = dir.getChildFile ("session.xml");
+            expect (v1session::file().copyFileTo (file), "fixture copied from " + v1session::file().getFullPathName());
+            // The scan finds the plugins wherever they're installed, not only at the session's paths
+            scanDir.getChildFile ("settings.xml").copyFileTo (dir.getChildFile ("settings.xml"));
+
+            HostEngine engine (offline (dir));
+            engine.restoreSession();
+            expect (waitForLoads (engine), "the plugins loaded");
+            for (size_t slot = 0; slot < v1session::plugins.size(); ++slot)
+            {
+                const auto& want = v1session::plugins[slot];
+                expectEquals (engine.getSlotName ((int) slot), want.name,
+                              want.name + " didn't load: " + engine.getSlotProblem ((int) slot));
+                expect (engine.isBypassed ((int) slot) == want.bypassed, want.name + (want.bypassed ? " is bypassed" : " isn't bypassed"));
+            }
+
+            // Two passes: the 16th step starts half a step before the end, so each step that's on sounds twice.
+            // Steps that aren't restored would change the count, as a new session has other steps on.
+            auto& seq = engine.sequencer();
+            const auto notesBefore = seq.notesSent.load();
+            seq.playing = true;
+            const float peak = renderSeconds (engine, 15.5 * 60.0 / v1session::bpm / 4.0);
+            seq.playing = false;
+            const auto stepsOn = std::count_if (v1session::steps.begin(), v1session::steps.end(),
+                                                [] (const v1session::Step& s) { return s.on; });
+            const auto notes = (int) (seq.notesSent.load() - notesBefore);
+            logMessage ("    " + String (notes) + " notes, peak " + String (Decibels::gainToDecibels (peak), 1) + " dB");
+            expectEquals (notes, 2 * (int) stepsOn);
+            expect (peak > 0.001f, "audible (peak " + String (peak) + ")");
+            expectEquals ((int) engine.meter.nonFiniteSamples.load(), 0);
+
+            // The plugins kept the settings made in v1.0.0: saving the session writes them back
+            engine.saveSession();
+            const auto saved = XmlDocument::parse (file);
+            expect (saved != nullptr, "saved again");
+            int slotsSaved = 0;
+            if (saved != nullptr)
+            {
+                for (auto* slot : saved->getChildWithTagNameIterator ("Slot"))
+                {
+                    const int index = slot->getIntAttribute ("index", -1);
+                    if (! isPositiveAndBelow (index, (int) v1session::plugins.size()))
+                        continue;
+                    ++slotsSaved;
+                    const auto& want = v1session::plugins[(size_t) index];
+                    for (const auto& [parameter, value] : want.changedParameters)
+                        expectEquals (dpfParameter (*slot, parameter), value, want.name + " " + parameter);
+                }
+            }
+            expectEquals (slotsSaved, (int) v1session::plugins.size(), "every plugin saved again");
         }
 
         beginTest ("loading and clearing a slot quickly ends with the last request");

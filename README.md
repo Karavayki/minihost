@@ -46,7 +46,8 @@ cmake --build build
 
 When you quit, MiniHost saves both sequencers' notes, which sequencer is active, the
 selected pattern and chain, the live and program change settings, and the plugins with
-their settings. It restores them when you start it again.
+their settings. It restores them when you start it again. A session saved by
+MiniHost 1.0.0 opens too, in the Simple sequencer and with every pattern empty.
 
 ### Pattern sequencer
 
@@ -212,10 +213,15 @@ can keep working.
 
 | Suite | Checks |
 |---|---|
-| `unit` | Both sequencers' timing and MIDI clock are identical at every buffer size; the Pattern sequencer's nudge, swing, speed, lengths, retrigs, chance, every trig condition, Fill, queued patterns, change length, chains (including one built while playing) and pattern tempo play as specified, and notes that don't fit in a block are counted; live notes pass through to the synth; recording places notes on their steps with nudge, velocity and held length, with and without Rec on grid, overdubs on later passes and never writes the Simple sequencer; the count-in delays the first recorded note by exactly one bar; the click sounds once on every beat with the right accents and volume; quantize strength, tap tempo and the computer keyboard's layout and transpose work; copy, paste and clear work on steps, pages and patterns, with undo by repeating, and temp save and reload too; program change selects patterns on the chosen channel, exactly at the change point, ends the chain and isn't passed to the synth; decimal tempos are shown, typed, stepped by whole BPM, saved and timed exactly; edits are described for the log as before and after; edits reach the audio thread through the lock-free hand-over; plugins in the engine see the tempo and beat position; gate and tempo are exact, notes never stick, notes stay within each sequencer's range and in the scale, note names parse, the sample guard works, and sessions save and load; this README lists every source file, command-line option and note range |
-| `integration` | The scanner survives plugins built to crash and to hang (`Tests/fixtures`), the test run rejects LV2 plugins built to crash, hang and output NaN, every installed plugin that passes loads and plays without invalid output, a NaN plugin is contained in its slot, a synth with five effects plays, the Pattern sequencer plays a real synth through a chain of patterns, steps copied into another pattern and chosen by program change play through a real synth, sessions restore, scan results are saved the moment a scan finishes, and parallel test runs give the same verdicts as one at a time |
+| `unit` | Both sequencers' timing and MIDI clock are identical at every buffer size; the Pattern sequencer's nudge, swing, speed, lengths, retrigs, chance, every trig condition, Fill, queued patterns, change length, chains (including one built while playing) and pattern tempo play as specified, and notes that don't fit in a block are counted; live notes pass through to the synth; recording places notes on their steps with nudge, velocity and held length, with and without Rec on grid, overdubs on later passes and never writes the Simple sequencer; the count-in delays the first recorded note by exactly one bar; the click sounds once on every beat with the right accents and volume; quantize strength, tap tempo and the computer keyboard's layout and transpose work; copy, paste and clear work on steps, pages and patterns, with undo by repeating, and temp save and reload too; program change selects patterns on the chosen channel, exactly at the change point, ends the chain and isn't passed to the synth; decimal tempos are shown, typed, stepped by whole BPM, saved and timed exactly; edits are described for the log as before and after; edits reach the audio thread through the lock-free hand-over; plugins in the engine see the tempo and beat position; gate and tempo are exact, notes never stick, notes stay within each sequencer's range and in the scale, note names parse, the sample guard works, and sessions save and load; a session saved by MiniHost 1.0.0 opens and plays with its steps and settings, takes a new session's values for everything it doesn't have, patterns included, and is saved in the v2 format, which opens the same; this README lists every source file, command-line option and note range |
+| `integration` | The scanner survives plugins built to crash and to hang (`Tests/fixtures`), the test run rejects LV2 plugins built to crash, hang and output NaN, every installed plugin that passes loads and plays without invalid output, a NaN plugin is contained in its slot, a synth with five effects plays, the Pattern sequencer plays a real synth through a chain of patterns, steps copied into another pattern and chosen by program change play through a real synth, sessions restore, a session saved by MiniHost 1.0.0 opens with its plugins and their settings and plays its steps, scan results are saved the moment a scan finishes, and parallel test runs give the same verdicts as one at a time |
 | `gui_e2e` | With a real window, audio device and plugins: scanning doesn't block the window; Play moves the playhead through all eight steps (checked on screen) and makes sound; steps, knobs, tempo, the scale switch and its amber markers, Bypass, Space and plugin editors work; the Pattern sequencer's screen switches in, takes trigs from the grid, edits a step, queues a pattern while playing, and builds a chain that then plays; a phrase played on the computer keyboard with count-in and click is recorded and then quantized, and tap tempo sets the BPM; steps, a page and a pattern are copied, pasted, undone and cleared through the edit row and the keyboard shortcuts, a temp save is reloaded and the reload undone, a program change from the MIDI input switches the pattern, and a typed decimal tempo is used, with each of these checked in the log; and the UI never stalls |
-| `app_smoke` | The `MiniHost` program itself starts, logs the version it was built as, quits cleanly, restores its session, and plays a session with real plugins |
+| `app_smoke` | The `MiniHost` program itself starts, logs the version it was built as, quits cleanly, restores its session, plays a session with real plugins, and plays a session saved by MiniHost 1.0.0, which it then saves in the v2 format and opens again |
+
+The MiniHost 1.0.0 session in the integration and smoke tests uses Nekobi, from
+`dpf-plugins`, and ZamDelay and ZamComp, from `zam-plugins`. Without them the integration
+test fails. The smoke test loads them from the paths saved in the session, under
+`/usr/lib/vst3`, and skips that session if they aren't there.
 
 To run one suite and see every check:
 
@@ -258,7 +264,7 @@ instead of waiting for ctest's timeout.
 | `Source/ToolWindow.h` | Window used for plugin editors, the plugin list and audio setup |
 | `Source/Log.*` | Logging, the crash handler and the UI stall watchdog |
 | `Source/Main.cpp` | Program entry, command-line options |
-| `Tests/` | Test suites, deliberately broken plugins, and the smoke test script |
+| `Tests/` | Test suites, deliberately broken plugins, a session saved by MiniHost 1.0.0, and the smoke test script |
 | `docs/v2-sequencer-plan.md` | The plan the Pattern sequencer was built to, in three phases |
 
 Command-line options, mainly for testing: `--data-dir <dir>` keeps settings, session and log

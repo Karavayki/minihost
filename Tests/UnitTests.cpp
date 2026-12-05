@@ -4,6 +4,7 @@
 #include "SampleGuard.h"
 #include "HostEngine.h"
 #include "Transport.h"
+#include "V1Session.h"
 
 using namespace juce;
 
@@ -101,6 +102,32 @@ namespace
         o.dataDir = dir;
         o.openAudioDevice = false;
         return o;
+    }
+
+    // What a session holds that MiniHost 1.0.0 didn't save, by name, as text so one list covers every type
+    std::vector<std::pair<String, String>> settingsAddedInV2 (HostEngine& engine)
+    {
+        auto& seq = engine.sequencer();
+        const auto& project = engine.patternProject();
+        StringArray chain;
+        for (int index : project.chain)
+            chain.add (pattern::patternName (index));
+        const auto changedPatterns = std::count_if (project.patterns.begin(), project.patterns.end(),
+                                                    [] (const pattern::Pattern& p) { return ! (p == pattern::Pattern()); });
+        return {
+            { "quantized recording",    String ((int) seq.quantizeRecording.load()) },
+            { "computer keys",          String ((int) seq.keysEnabled.load()) },
+            { "keys transpose",         String (seq.keysTranspose.load()) },
+            { "count-in",               String ((int) engine.transport().countIn.load()) },
+            { "beats per bar",          String (engine.transport().beatsPerBar.load()) },
+            { "click",                  String ((int) engine.metronome().enabled.load()) },
+            { "click volume",           String (engine.metronome().volume.load()) },
+            { "program change channel", String (seq.programChangeChannel.load()) },
+            { "sequencer",              StepSequencer::modeName ((StepSequencer::Mode) seq.mode.load()) },
+            { "pattern",                pattern::patternName (seq.patternPlayer().requestedPattern.load()) },
+            { "chain",                  chain.joinIntoString (" ") },
+            { "changed patterns",       String ((int) changedPatterns) },
+        };
     }
 }
 
@@ -607,6 +634,113 @@ public:
             expectEquals (seq.steps[2].note.load(), 61);
         }
 
+        beginTest ("a session saved by MiniHost 1.0.0 opens with its tempo, gate, channel, scale and steps, and plays them");
+        {
+            HostEngine engine (offline (copyV1SessionWithoutPlugins ("engine-v1-session")));
+            engine.restoreSession();
+            auto& seq = engine.sequencer();
+            expectV1Sequencer (seq);
+
+            // One pass: a note for each step that's on, with its velocity, on the session's channel
+            seq.playing = true;
+            const double rate = engine.getOptions().offlineSampleRate;
+            const auto onePass = (int64) (v1session::steps.size() * rate * 60.0 / v1session::bpm / 4.0);
+            const auto ons = only (Event::on, render (seq, onePass, blocksOf (512), rate));
+
+            std::vector<v1session::Step> stepsOn;
+            std::copy_if (v1session::steps.begin(), v1session::steps.end(), std::back_inserter (stepsOn),
+                          [] (const v1session::Step& s) { return s.on; });
+            expectEquals ((int) ons.size(), (int) stepsOn.size(), "notes in one pass");
+            for (size_t i = 0; i < std::min (ons.size(), stepsOn.size()); ++i)
+            {
+                expectEquals (ons[i].note, stepsOn[i].played);
+                expectEquals (ons[i].velocity, stepsOn[i].velocity);
+                expectEquals (ons[i].channel, v1session::midiChannel);
+            }
+        }
+
+        beginTest ("a session saved by MiniHost 1.0.0 sets what it doesn't have as a new session does");
+        {
+            HostEngine fresh (offline (testutil::freshDir ("engine-new-session")));
+            HostEngine engine (offline (copyV1SessionWithoutPlugins ("engine-v1-new-settings")));
+            auto& seq = engine.sequencer();
+
+            // Everything MiniHost 1.0.0 didn't save, set to what a new session doesn't have
+            seq.quantizeRecording = true;
+            seq.keysEnabled = false;
+            seq.keysTranspose = 12;
+            engine.transport().countIn = true;
+            engine.transport().beatsPerBar = 3;
+            engine.metronome().enabled = true;
+            engine.metronome().volume = 0.9f;
+            seq.programChangeChannel = 9;
+            seq.mode = (int) StepSequencer::Mode::pattern;
+            seq.patternPlayer().requestedPattern = 21;
+            engine.patternProject().patterns[0].trigs[0].on = true; // A01, which a new session plays
+            engine.patternProject().patterns[21].trigs[5].on = true;
+            engine.patternProject().chain = { 21, 3 };
+            engine.patternsChanged();
+
+            const auto asNew = settingsAddedInV2 (fresh);
+            const auto changed = settingsAddedInV2 (engine);
+            for (size_t i = 0; i < asNew.size(); ++i)
+                expect (changed[i].second != asNew[i].second, asNew[i].first + " needs a value a new session doesn't have");
+
+            engine.restoreSession();
+
+            const auto restored = settingsAddedInV2 (engine);
+            for (size_t i = 0; i < asNew.size(); ++i)
+                expectEquals (restored[i].second, asNew[i].second, asNew[i].first);
+
+            // Saved, it's a new session's file but for what MiniHost 1.0.0 saved, which also covers
+            // anything added to sessions later
+            fresh.saveSession();
+            engine.saveSession();
+            const auto v1File = XmlDocument::parse (v1session::file());
+            const auto newFile = XmlDocument::parse (fresh.getOptions().dataDir.getChildFile ("session.xml"));
+            const auto upgradedFile = XmlDocument::parse (engine.getOptions().dataDir.getChildFile ("session.xml"));
+            expect (v1File != nullptr && newFile != nullptr && upgradedFile != nullptr, "sessions readable");
+            if (v1File != nullptr && newFile != nullptr && upgradedFile != nullptr)
+            {
+                for (int i = 0; i < newFile->getNumAttributes(); ++i)
+                    if (const auto& name = newFile->getAttributeName (i); ! v1File->hasAttribute (name))
+                        expectEquals (upgradedFile->getStringAttribute (name), newFile->getAttributeValue (i), "saved " + name);
+                for (auto* element : newFile->getChildIterator())
+                {
+                    if (v1File->getChildByName (element->getTagName()) != nullptr)
+                        continue;
+                    const auto* saved = upgradedFile->getChildByName (element->getTagName());
+                    expect (saved != nullptr && saved->isEquivalentTo (element, false), "saved <" + element->getTagName() + ">");
+                }
+            }
+
+            // The audio thread has the empty patterns too
+            seq.mode = (int) StepSequencer::Mode::pattern;
+            seq.playing = true;
+            const double rate = engine.getOptions().offlineSampleRate;
+            const auto onePattern = (int64) std::ceil (pattern::Pattern().length * rate * 60.0 / v1session::bpm / 4.0);
+            expect (only (Event::on, render (seq, onePattern, blocksOf (512), rate)).empty(), "the Pattern sequencer plays nothing");
+        }
+
+        beginTest ("a session saved by MiniHost 1.0.0 is saved again in the v2 format, which opens the same");
+        {
+            const auto dir = copyV1SessionWithoutPlugins ("engine-v1-saved-again");
+            const auto file = dir.getChildFile ("session.xml");
+            {
+                HostEngine engine (offline (dir));
+                engine.restoreSession();
+                engine.saveSession();
+            }
+            const auto upgraded = file.loadFileAsString();
+            expect (upgraded.contains ("<Patterns") && upgraded.contains ("mode=\"simple\""), "saved in the v2 format");
+
+            HostEngine reopened (offline (dir));
+            reopened.restoreSession();
+            expectV1Sequencer (reopened.sequencer());
+            reopened.saveSession();
+            expectEquals (file.loadFileAsString(), upgraded, "the same after opening and saving it again");
+        }
+
         beginTest ("a damaged session file is ignored");
         {
             const auto dir = testutil::freshDir ("engine-damaged");
@@ -660,6 +794,39 @@ public:
             engine.renderOffline (buffer);
         }
         expect (true);
+    }
+
+private:
+    // Tests/fixtures/session-v1.0.0.xml in a new data folder, without its plugins, which the
+    // integration tests cover
+    File copyV1SessionWithoutPlugins (const String& folderName)
+    {
+        const auto dir = testutil::freshDir (folderName);
+        const auto session = XmlDocument::parse (v1session::file());
+        expect (session != nullptr, "fixture readable: " + v1session::file().getFullPathName());
+        if (session != nullptr)
+        {
+            session->deleteAllChildElementsWithTagName ("Slot");
+            expect (session->writeTo (dir.getChildFile ("session.xml")), "fixture copied to " + dir.getFullPathName());
+        }
+        return dir;
+    }
+
+    void expectV1Sequencer (const StepSequencer& seq)
+    {
+        expectEquals (seq.bpm.load(), v1session::bpm, "tempo");
+        expectWithinAbsoluteError (seq.gate.load(), v1session::gate, 1e-9, "gate");
+        expectEquals (seq.midiChannel.load(), v1session::midiChannel, "channel");
+        expectEquals (seq.scale.load(), (int) v1session::scale, "scale");
+        for (size_t i = 0; i < v1session::steps.size(); ++i)
+        {
+            const auto& want = v1session::steps[i];
+            const auto step = "step " + String ((int) i + 1) + " ";
+            expect (seq.steps[i].on.load() == want.on, step + "on/off");
+            expectEquals (seq.steps[i].note.load(), want.note, step + "note");
+            expectEquals (seq.steps[i].velocity.load(), want.velocity, step + "velocity");
+            expectEquals (seq.playedNote ((int) i), want.played, step + "played note");
+        }
     }
 };
 

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<MiniHostSession bpm="97.0" gate="0.35" channel="3" scale="1">
+  <Steps>
+    <Step on="0" note="36" velocity="120"/>
+    <Step on="1" note="61" velocity="45"/>
+    <Step on="0" note="44" velocity="90"/>
+    <Step on="1" note="70" velocity="70"/>
+    <Step on="0" note="52" velocity="30"/>
+    <Step on="1" note="79" velocity="110"/>
+    <Step on="0" note="50" velocity="80"/>
+    <Step on="0" note="84" velocity="64"/>
+  </Steps>
+  <Slot index="0" bypassed="0">
+    <PLUGIN name="Nekobi" format="VST3" category="Instrument" manufacturer="Sean Bolton, falkTX"
+            version="1.1.0" file="/usr/lib/vst3/Nekobi.vst3" uniqueId="f872f31b"
+            isInstrument="1" fileTime="1a242707908" infoUpdateTime="1a24507e6aa"
+            numInputs="0" numOutputs="1" isShell="0" hasARAExtension="0"
+            uid="cc0a916f"/>
+    <State>290.VMjLgjQ....O+fWarAhckI2bo8la8HRLt.iHfTlai8FYo41Y8HRUTYTK3HxO9.BOVMEUy.Ea0cVZtMEcgQWY9vSRC8Vav8lak4Fc9DyLy3RY3TTV1kULWYWQrI1YvXUV5UEahkGNqg0ZiYkVzgCLW4hXWgULUwVV0kzUg4BQC4hdU0VXuQSLY4hKC4RZUczX0kEaY4BV4wjKHcUV4gCagcFMwf0ZAYFSv3BTYQWVxb0b3XTVtP0PL4BTVkUZEYEYtH1TM4BQwfUZUwVX5EjYLAiKlMVc2Y0XyUkQtHCUC4RY3TTV1kULWYWQrI1YvXUV5UEahkGNUkEcQEyUkEjYq3hK77RRC8Vav8lak4Fc9vyKVMEUy.Ea0cVZtMEcgQWY9..</State>
+  </Slot>
+  <Slot index="1" bypassed="1">
+    <PLUGIN name="ZamDelay" format="VST3" category="Fx|Delay|Mono" manufacturer="Damien Zammit"
+            version="4.2.0" file="/usr/lib/vst3/ZamDelay.vst3" uniqueId="3373d6c5"
+            isInstrument="0" fileTime="1a03ce0bae0" infoUpdateTime="1a24507e6ed"
+            numInputs="1" numOutputs="1" isShell="0" hasARAExtension="0"
+            uid="6599ab84"/>
+    <State>288.VMjLgbQ....O+fWarAhckI2bo8la8HRLt.iHfTlai8FYo41Y8HRUTYTK3HxO9.BOVMEUy.Ea0cVZtMEcgQWY9vSRC8Vav8lak4Fc9DyLx3RY3TTV1kULWYWRxDVaIcEVygCLW4hKC4RY3TTV1kULWYWQrI1YvXUV5UEahkGNqg0ZiYkVzgCLW4hZrEVLA4BSt.0UZMWUF4RdLkGStvzUjQWSF4hct3RX1kkQtDiKCwjct3RVuk0QtjmK1k0YqwVXt3xPtnVRWQlLUYzXt3RZKgGUC4BaUYUVpkjQtXmK1cUYQYjXrgSQhcVRWg0bUYzXqkjLhUVUrElZ3.yUtLyStvyKIMzasA2atUlaz4COuX0TTMCTrU2Yo41TzEFck4C.</State>
+  </Slot>
+  <Slot index="2" bypassed="0">
+    <PLUGIN name="ZamComp" format="VST3" category="Fx|Dynamics|Mono" manufacturer="Damien Zammit"
+            version="4.2.0" file="/usr/lib/vst3/ZamComp.vst3" uniqueId="b089a0c5"
+            isInstrument="0" fileTime="1a03ce0bae0" infoUpdateTime="1a24507e1a1"
+            numInputs="1" numOutputs="1" isShell="0" hasARAExtension="0"
+            uid="d025fe13"/>
+    <State>276.VMjLgrP....O+fWarAhckI2bo8la8HRLt.iHfTlai8FYo41Y8HRUTYTK3HxO9.BOVMEUy.Ea0cVZtMEcgQWY9vSRC8Vav8lak4Fc9DiLy3RY3TTV1kULWYWRxDVaIcEVygCLW4hKC4RY3TTV1kULWYWQrI1YvXUV5UEahkGNqg0ZiYkVzgCLW4BQFMldAAES14hYhs1cF4xLtLjKwQiQtXmKlI1YQcjK34hKi4VRG4xbDMjStnmUXEWPtvjKLcTXqM1QtbmK1I1aQYUVoclQtXmK1cUYQYjXrgSQhcVRWg0bUYzXqkjLhUVUrElZ3.yUtLyStvyKIMzasA2atUlaz4COuX0TTMCTrU2Yo41TzEFck4C.</State>
+  </Slot>
+</MiniHostSession>

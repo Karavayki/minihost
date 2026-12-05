@@ -217,7 +217,7 @@ bool MainComponent::patternMode() const
 void MainComponent::setMode (StepSequencer::Mode mode)
 {
     engine.sequencer().mode = (int) mode;
-    mlog::info (String ("ui: ") + (mode == StepSequencer::Mode::pattern ? "Pattern" : "Simple") + " sequencer");
+    mlog::info ("ui: " + StepSequencer::modeName (mode) + " sequencer");
     refreshPattern();
 }
 
