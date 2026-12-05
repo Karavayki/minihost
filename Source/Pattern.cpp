@@ -297,6 +297,31 @@ namespace pattern
         return names.isEmpty() ? String ("empty") : names.joinIntoString (" ");
     }
 
+    Placement placeNote (double stepsIntoPattern, int patternLength, bool quantizeNote)
+    {
+        patternLength = jlimit (1, maxSteps, patternLength);
+        const double local = std::fmod (jmax (0.0, stepsIntoPattern), (double) patternLength);
+        const double nearest = std::floor (local + 0.5);
+        const int nudge = quantizeNote ? 0 : jlimit (-maxNudge, maxNudge, (int) std::round ((local - nearest) * 24.0));
+        return { (int) nearest % patternLength, nudge };
+    }
+
+    double nearestLength (double steps)
+    {
+        double best = 1.0;
+        for (double choice : lengthChoices())
+            if (choice > 0.0 && std::abs (choice - steps) < std::abs (best - steps))
+                best = choice;
+        return best;
+    }
+
+    void quantize (Pattern& p, int strengthPercent)
+    {
+        const double keep = 1.0 - jlimit (0, 100, strengthPercent) / 100.0;
+        for (auto& t : p.trigs)
+            t.nudge = (int) std::round (t.nudge * keep);
+    }
+
     String patternName (int index)
     {
         index = jlimit (0, numPatterns - 1, index);

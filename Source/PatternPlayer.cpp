@@ -292,6 +292,13 @@ void PatternPlayer::noteOff (MidiBuffer& midi, int64 blockStart, int64 at, int c
     soundingNote = -1;
 }
 
+PatternPlayer::Position PatternPlayer::positionOf (int sampleInBlock, int blockLength) const
+{
+    const int length = playing != nullptr ? playing->patterns[(size_t) active].length : 16;
+    const int64 inPattern = jmax ((int64) 0, now - blockLength + sampleInBlock - activatedAt);
+    return { active, length, stepsAt (inPattern) };
+}
+
 void PatternPlayer::stop (MidiBuffer& midi, int channel)
 {
     if (soundingNote >= 0)

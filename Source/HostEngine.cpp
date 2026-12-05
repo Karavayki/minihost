@@ -59,9 +59,14 @@ HostEngine::HostEngine (Options o) : options (std::move (o))
     // supplies one with no tempo or bar position, so tempo-synced plugins can't follow.
     sequencerProcessor->patternPlayer().setProject (patterns);
 
-    transport = std::make_unique<Transport> (*sequencerProcessor);
-    transport->setSampleRate (options.offlineSampleRate);
-    graph.setPlayHead (transport.get());
+    timeline = std::make_unique<Transport> (*sequencerProcessor);
+    timeline->setSampleRate (options.offlineSampleRate);
+    graph.setPlayHead (timeline.get());
+    sequencerProcessor->setTimeline (timeline.get());
+
+    auto metronomeProcessor = std::make_unique<Metronome> (*timeline);
+    click = metronomeProcessor.get();
+    metronomeNode = graph.addNode (std::move (metronomeProcessor));
 
     if (options.openAudioDevice)
     {
@@ -230,6 +235,8 @@ void HostEngine::timerCallback()
 
     reportBadAudio();
     reportPatternChanges();
+    reportCountIn();
+    applyRecordedNotes();
 
     const bool playing = sequencer().playing.load();
     const bool audioRunning = isAudioRunning();
@@ -300,6 +307,62 @@ void HostEngine::reportPatternChanges()
     }
 }
 
+void HostEngine::reportCountIn()
+{
+    if (const bool countingIn = timeline->countingIn.load(); countingIn != loggedCountingIn)
+    {
+        loggedCountingIn = countingIn;
+        mlog::info (countingIn ? "transport: counting in " + String (timeline->beatsPerBar.load()) + " beats"
+                               : String ("transport: count-in done"));
+    }
+}
+
+// Notes recorded on the audio thread, written into the pattern here
+void HostEngine::applyRecordedNotes()
+{
+    const auto recorded = sequencer().recorder.takeAll();
+    if (recorded.empty())
+        return;
+
+    for (const auto& r : recorded)
+    {
+        auto& trig = patterns.patterns[(size_t) jlimit (0, pattern::numPatterns - 1, r.pattern)].trigs[(size_t) r.step];
+        const auto where = pattern::patternName (r.pattern) + " step " + String (r.step + 1);
+
+        if (r.released)
+        {
+            if (trig.on && trig.note == r.note)
+            {
+                trig.length = r.length;
+                mlog::info ("record: " + where + " length " + pattern::lengthName (r.length));
+            }
+            continue;
+        }
+
+        if (! trig.on)
+            trig = pattern::Trig(); // a fresh trig; an existing one keeps its condition and retrig
+        trig.on = true;
+        trig.note = r.note;
+        trig.velocity = jlimit (1, 127, r.velocity);
+        trig.nudge = r.nudge;
+        trig.length = 1.0;
+        mlog::info ("record: " + where + " " + notes::toName (r.note) + ", velocity " + String (r.velocity)
+                    + (r.nudge != 0 ? ", nudge " + String (r.nudge) : String()));
+    }
+
+    if (const auto lost = sequencer().recorder.overflows.load(); lost > 0)
+        mlog::error ("record: " + String ((int64) lost) + " notes lost because the recording queue was full");
+
+    patternsChanged();
+    sendChangeMessage();
+}
+
+bool HostEngine::isChainConnected() const
+{
+    const auto& synth = slots[synthSlot].node;
+    return synth != nullptr && graph.isConnected (sequencerNode->nodeID, synth->nodeID);
+}
+
 void HostEngine::logHeartbeat (bool stateChanged)
 {
     auto& seq = sequencer();
@@ -330,6 +393,8 @@ void HostEngine::logHeartbeat (bool stateChanged)
                 + ", mode=" + String (seq.mode.load() == (int) StepSequencer::Mode::pattern
                                           ? "pattern " + pattern::patternName (seq.patternPlayer().playingPattern.load())
                                           : String ("simple"))
+                + (seq.recording.load() ? String (", recording") : String())
+                + (click->enabled.load() ? ", clicks=" + String ((int64) click->clicks.load()) : String())
                 + ", bpm=" + String (seq.bpm.load()) + ", scale=" + notes::scaleName (notes::scaleFromInt (seq.scale.load())) + "}"
                 + " chain{" + chain + "}");
 
@@ -356,11 +421,11 @@ bool HostEngine::isAudioRunning() const
     return device != nullptr && device->isPlaying();
 }
 
-void HostEngine::renderOffline (AudioBuffer<float>& buffer)
+void HostEngine::renderOffline (AudioBuffer<float>& buffer, const MidiBuffer& liveInput)
 {
     jassert (! options.openAudioDevice);
-    MidiBuffer midi;
-    transport->advance (buffer.getNumSamples());
+    MidiBuffer midi (liveInput);
+    timeline->advance (buffer.getNumSamples());
     graph.processBlock (buffer, midi);
     meter.callbacks.fetch_add (1);
     cleanAndMeasure (meter, buffer.getArrayOfWritePointers(), buffer.getNumChannels(), buffer.getNumSamples());
@@ -578,12 +643,16 @@ void HostEngine::rebuildConnections()
     for (auto& c : graph.getConnections())
         graph.removeConnection (c, UpdateKind::none);
 
+    // Live MIDI goes through the sequencer, which passes it on and can record it.
+    // The metronome goes straight to the output.
+    constexpr int midi = AudioProcessorGraph::midiChannelIndex;
+    graph.addConnection ({ { midiInNode->nodeID, midi }, { sequencerNode->nodeID, midi } }, UpdateKind::none);
+    connectAudio (metronomeNode->nodeID, audioOutNode->nodeID);
+
     StringArray chain;
     if (const auto& synth = slots[synthSlot]; synth.node != nullptr)
     {
-        constexpr int midi = AudioProcessorGraph::midiChannelIndex;
         graph.addConnection ({ { sequencerNode->nodeID, midi }, { synth.node->nodeID, midi } }, UpdateKind::none);
-        graph.addConnection ({ { midiInNode->nodeID, midi }, { synth.node->nodeID, midi } }, UpdateKind::none);
 
         std::optional<NodeID> previous;
         for (auto& s : slots)
@@ -672,6 +741,13 @@ void HostEngine::saveSession()
     root.setAttribute ("gate", seq.gate.load());
     root.setAttribute ("channel", seq.midiChannel.load());
     root.setAttribute ("scale", seq.scale.load());
+    root.setAttribute ("quantizeRecording", seq.quantizeRecording.load());
+    root.setAttribute ("keys", seq.keysEnabled.load());
+    root.setAttribute ("keysTranspose", seq.keysTranspose.load());
+    root.setAttribute ("countIn", timeline->countIn.load());
+    root.setAttribute ("beatsPerBar", timeline->beatsPerBar.load());
+    root.setAttribute ("click", click->enabled.load());
+    root.setAttribute ("clickVolume", (double) click->volume.load());
     root.setAttribute ("mode", seq.mode.load() == (int) StepSequencer::Mode::pattern ? "pattern" : "simple");
     root.setAttribute ("pattern", seq.patternPlayer().requestedPattern.load());
     root.addChildElement (patterns.toXml().release());
@@ -748,6 +824,13 @@ void HostEngine::restoreSession()
     seq.gate = xml->getDoubleAttribute ("gate", 0.5);
     seq.midiChannel = xml->getIntAttribute ("channel", 1);
     seq.scale = xml->getIntAttribute ("scale") == 1 ? 1 : 0;
+    seq.quantizeRecording = xml->getBoolAttribute ("quantizeRecording");
+    seq.keysEnabled = xml->getBoolAttribute ("keys", true);
+    seq.keysTranspose = jlimit (-48, 48, xml->getIntAttribute ("keysTranspose"));
+    timeline->countIn = xml->getBoolAttribute ("countIn");
+    timeline->beatsPerBar = jlimit (1, 16, xml->getIntAttribute ("beatsPerBar", 4));
+    click->enabled = xml->getBoolAttribute ("click");
+    click->volume = (float) jlimit (0.0, 1.0, xml->getDoubleAttribute ("clickVolume", 0.5));
     seq.mode = (int) (xml->getStringAttribute ("mode") == "pattern" ? StepSequencer::Mode::pattern : StepSequencer::Mode::simple);
     seq.patternPlayer().requestedPattern = jlimit (0, pattern::numPatterns - 1, xml->getIntAttribute ("pattern"));
     if (auto* patternsXml = xml->getChildByName ("Patterns"))

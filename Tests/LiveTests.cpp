@@ -1,0 +1,400 @@
+// Unit tests for playing live: recording, quantize, the computer keyboard, the click,
+// the count-in and tap tempo. No plugins and no audio device; the engine runs offline.
+#include "TestHelpers.h"
+#include "HostEngine.h"
+#include "ComputerKeyboard.h"
+#include "Metronome.h"
+#include "TapTempo.h"
+
+using namespace juce;
+
+namespace
+{
+    constexpr double rate = 48000.0;
+    constexpr int stepSamples = 6000;   // a 16th at 120 BPM and 48 kHz
+    constexpr int barSamples = 96000;   // four beats
+    constexpr int block = 512;
+
+    HostEngine::Options offlineIn (const String& name)
+    {
+        HostEngine::Options o;
+        o.dataDir = testutil::freshDir (name);
+        o.openAudioDevice = false;
+        return o;
+    }
+
+    // Plays the engine for `samples`, feeding in `live` events at their absolute sample
+    // positions, as a MIDI keyboard would. Returns the loudest output sample.
+    float play (HostEngine& engine, int64& clock, int64 samples, const std::vector<std::pair<int64, MidiMessage>>& live = {})
+    {
+        AudioBuffer<float> buffer (2, block);
+        float peak = 0.0f;
+        for (const int64 end = clock + samples; clock < end; clock += block)
+        {
+            MidiBuffer in;
+            for (const auto& [at, m] : live)
+                if (at >= clock && at < clock + block)
+                    in.addEvent (m, (int) (at - clock));
+            buffer.clear();
+            engine.renderOffline (buffer, in);
+            peak = jmax (peak, buffer.getMagnitude (0, block));
+        }
+        return peak;
+    }
+
+    void startRecording (HostEngine& engine)
+    {
+        auto& seq = engine.sequencer();
+        seq.mode = (int) StepSequencer::Mode::pattern;
+        seq.bpm = 120.0;
+        seq.recording = true;
+        seq.playing = true;
+    }
+
+    const pattern::Pattern& firstPattern (HostEngine& engine) { return engine.patternProject().patterns[0]; }
+
+    MidiMessage on (int note, int velocity = 100) { return MidiMessage::noteOn (1, note, (uint8) velocity); }
+    MidiMessage off (int note)                    { return MidiMessage::noteOff (1, note); }
+}
+
+//==============================================================================
+class LiveTimingTests final : public UnitTest
+{
+public:
+    LiveTimingTests() : UnitTest ("Live timing: tap tempo, placing notes, quantize", "unit") {}
+
+    void runTest() override
+    {
+        beginTest ("tap tempo needs four taps, averages the gaps, and starts again after a pause");
+        {
+            TapTempo tap;
+            expect (! tap.tap (0).has_value());
+            expect (! tap.tap (500).has_value());
+            expect (! tap.tap (1000).has_value());
+            expectWithinAbsoluteError (tap.tap (1500).value_or (0), 120.0, 0.001);
+            expectWithinAbsoluteError (tap.tap (1900).value_or (0), 60000.0 / 475.0, 0.001, "keeps averaging");
+
+            expect (! tap.tap (5000).has_value(), "a 2 s pause starts a new count");
+            expectEquals (tap.tapsSoFar(), 1);
+            for (double t : { 5010.0, 5020.0 }) tap.tap (t);
+            expectEquals (tap.tap (5030).value_or (0), 300.0, "clamped to 300 BPM");
+        }
+
+        beginTest ("a played note lands on the nearest step, with the rest as nudge");
+        {
+            using pattern::placeNote;
+            expect (placeNote (3.0, 16, false) == pattern::Placement { 3, 0 });
+            expect (placeNote (3.25, 16, false) == pattern::Placement { 3, 6 }, "a quarter step late");
+            expect (placeNote (3.6, 16, false) == pattern::Placement { 4, -10 }, "early for the next step");
+            expect (placeNote (3.25, 16, true) == pattern::Placement { 3, 0 }, "on the grid when quantizing");
+            expect (placeNote (15.8, 16, false) == pattern::Placement { 0, -5 }, "just before the loop: step 1, early");
+            expect (placeNote (21.0, 16, false) == pattern::Placement { 5, 0 }, "the second pass wraps");
+        }
+
+        beginTest ("a held note's length is rounded to the nearest length the trig can have");
+        {
+            expectEquals (pattern::nearestLength (0.9), 1.0);
+            expectEquals (pattern::nearestLength (2.2), 2.0);
+            expectEquals (pattern::nearestLength (3.8), 4.0);
+            expectEquals (pattern::nearestLength (0.1), 0.125);
+        }
+
+        beginTest ("quantize pulls nudges toward the grid by its strength");
+        {
+            pattern::Pattern p;
+            p.trigs[0].nudge = 12; p.trigs[1].nudge = -20; p.trigs[2].nudge = 0;
+            auto half = p;
+            pattern::quantize (half, 50);
+            expectEquals (half.trigs[0].nudge, 6);
+            expectEquals (half.trigs[1].nudge, -10);
+            auto none = p;
+            pattern::quantize (none, 0);
+            expect (none.trigs == p.trigs, "0% changes nothing");
+            pattern::quantize (p, 100);
+            for (auto& t : p.trigs) expectEquals (t.nudge, 0);
+        }
+    }
+};
+
+//==============================================================================
+class TransportAndClickTests final : public UnitTest
+{
+public:
+    TransportAndClickTests() : UnitTest ("Transport, count-in and click", "unit") {}
+
+    void runTest() override
+    {
+        beginTest ("the count-in is one bar before the play head starts, only when recording");
+        {
+            StepSequencer seq;
+            Transport transport (seq);
+            transport.setSampleRate (rate);
+            transport.countIn = true;
+            seq.playing = true;
+
+            transport.advance (block);
+            expect (! transport.countingIn.load(), "no count-in without Record");
+            expectEquals (transport.samplesBeforeStart (block), 0);
+
+            seq.playing = false; transport.advance (block);
+            seq.recording = true; seq.playing = true; transport.advance (block);
+            expect (transport.countingIn.load());
+            expectEquals (transport.samplesBeforeStart (block), block);
+            expect (! transport.getPosition()->getIsPlaying(), "plugins see a stopped play head while counting in");
+            expectWithinAbsoluteError (*transport.getPosition()->getPpqPosition(), -4.0, 1e-9);
+
+            int64 counted = block;
+            while (transport.samplesBeforeStart (block) == block) { transport.advance (block); counted += block; }
+            expectEquals (counted + transport.samplesBeforeStart (block), (int64) barSamples + block,
+                          "playback starts exactly one bar in, inside a block");
+            transport.advance (block);
+            expect (transport.getPosition()->getIsPlaying());
+            expect (transport.getPosition()->getIsRecording());
+        }
+
+        beginTest ("the play head reports the beats per bar");
+        {
+            StepSequencer seq;
+            Transport transport (seq);
+            transport.setSampleRate (rate);
+            transport.beatsPerBar = 3;
+            seq.playing = true;
+            transport.advance (block);
+            expectEquals (transport.getPosition()->getTimeSignature()->numerator, 3);
+        }
+
+        beginTest ("the click sounds on every beat, accented on each bar's first");
+        {
+            for (int perBar : { 4, 3 })
+            {
+                StepSequencer seq;
+                Transport transport (seq);
+                Metronome click (transport);
+                transport.setSampleRate (rate);
+                transport.beatsPerBar = perBar;
+                click.prepareToPlay (rate, block);
+                click.enabled = true;
+                seq.playing = true;
+
+                AudioBuffer<float> buffer (2, block);
+                MidiBuffer midi;
+                int64 firstSoundAfterBeatOne = -1;
+                for (int64 at = 0; at < 2 * barSamples; at += block)
+                {
+                    transport.advance (block);
+                    click.processBlock (buffer, midi);
+                    if (at > 12000 && firstSoundAfterBeatOne < 0)
+                        for (int i = 0; i < block; ++i)
+                            if (buffer.getSample (0, i) != 0.0f) { firstSoundAfterBeatOne = at + i; break; }
+                }
+                expectEquals ((int) click.clicks.load(), 8, "eight beats in two 4/4 bars' time");
+                expectEquals ((int) click.accents.load(), perBar == 4 ? 2 : 3);
+                expect (firstSoundAfterBeatOne >= 24000 && firstSoundAfterBeatOne <= 24001,
+                        "beat 2 at sample 24000, got " + String (firstSoundAfterBeatOne));
+            }
+        }
+
+        beginTest ("the click is silent when off, and its volume scales it");
+        {
+            StepSequencer seq;
+            Transport transport (seq);
+            Metronome click (transport);
+            transport.setSampleRate (rate);
+            click.prepareToPlay (rate, block);
+            seq.playing = true;
+
+            AudioBuffer<float> buffer (2, block);
+            MidiBuffer midi;
+            transport.advance (block);
+            click.processBlock (buffer, midi);
+            expectEquals (buffer.getMagnitude (0, block), 0.0f);
+
+            seq.playing = false; transport.advance (block);
+            click.enabled = true; click.volume = 1.0f; seq.playing = true;
+            transport.advance (block); click.processBlock (buffer, midi);
+            const auto loud = buffer.getMagnitude (0, block);
+
+            seq.playing = false; transport.advance (block);
+            click.volume = 0.25f; seq.playing = true;
+            transport.advance (block); click.processBlock (buffer, midi);
+            expectWithinAbsoluteError (buffer.getMagnitude (0, block), loud * 0.25f, 1e-4f);
+        }
+    }
+};
+
+//==============================================================================
+class LiveRecordingTests final : public UnitTest
+{
+public:
+    LiveRecordingTests() : UnitTest ("Live play and recording", "unit") {}
+
+    void runTest() override
+    {
+        beginTest ("notes from a MIDI keyboard pass through the sequencer, playing or not");
+        {
+            StepSequencer seq;
+            seq.prepareToPlay (rate, block);
+            for (bool playing : { false, true })
+            {
+                seq.playing = playing;
+                AudioBuffer<float> audio (2, block);
+                MidiBuffer midi;
+                midi.addEvent (on (64), 100);
+                seq.processBlock (audio, midi);
+                bool found = false;
+                for (const auto meta : midi)
+                    found |= meta.getMessage().isNoteOn() && meta.getMessage().getNoteNumber() == 64 && meta.samplePosition == 100;
+                expect (found, playing ? "while playing" : "while stopped");
+            }
+        }
+
+        beginTest ("recording writes notes on their steps, with nudge, velocity and length");
+        {
+            HostEngine engine (offlineIn ("record-basic"));
+            startRecording (engine);
+            int64 clock = 0;
+            play (engine, clock, barSamples, {
+                { 4 * stepSamples, on (62, 90) },              // step 5, on time
+                { 4 * stepSamples + 2 * stepSamples, off (62) },
+                { 9 * stepSamples + 1500, on (67, 110) },      // step 10, a quarter step late
+                { 9 * stepSamples + 1500 + 4 * stepSamples, off (67) },
+            });
+            engine.applyRecordedNotes();
+
+            const auto& p = firstPattern (engine);
+            expect (p.trigs[4].on && p.trigs[4].note == 62 && p.trigs[4].velocity == 90);
+            expectEquals (p.trigs[4].nudge, 0);
+            expectEquals (p.trigs[4].length, 2.0);
+            expect (p.trigs[9].on && p.trigs[9].note == 67);
+            expectEquals (p.trigs[9].nudge, 6);
+            expectEquals (p.trigs[9].length, 4.0);
+            int trigsOn = 0;
+            for (auto& t : p.trigs) trigsOn += t.on ? 1 : 0;
+            expectEquals (trigsOn, 2, "nothing else recorded");
+            expectEquals ((int) engine.sequencer().recorder.overflows.load(), 0);
+        }
+
+        beginTest ("Rec on grid records without nudge, and Apply quantizes afterwards");
+        {
+            HostEngine engine (offlineIn ("record-grid"));
+            engine.sequencer().quantizeRecording = true;
+            startRecording (engine);
+            int64 clock = 0;
+            play (engine, clock, stepSamples * 4, { { stepSamples + 1500, on (60) } });
+            engine.applyRecordedNotes();
+            expect (firstPattern (engine).trigs[1].on);
+            expectEquals (firstPattern (engine).trigs[1].nudge, 0);
+        }
+
+        beginTest ("the second pass overdubs, and recording off records nothing");
+        {
+            HostEngine engine (offlineIn ("record-overdub"));
+            startRecording (engine);
+            int64 clock = 0;
+            play (engine, clock, 16 * stepSamples, { { 0, on (60) } });
+            play (engine, clock, 16 * stepSamples, { { 16 * stepSamples + 8 * stepSamples, on (72) } });
+            engine.sequencer().recording = false;
+            play (engine, clock, 16 * stepSamples, { { 32 * stepSamples + 12 * stepSamples, on (48) } });
+            engine.applyRecordedNotes();
+            const auto& p = firstPattern (engine);
+            expect (p.trigs[0].on && p.trigs[8].on);
+            expect (! p.trigs[12].on);
+        }
+
+        beginTest ("with count-in, the click counts one bar and the first note lands on step 1");
+        {
+            HostEngine engine (offlineIn ("record-countin"));
+            engine.transport().countIn = true;
+            engine.metronome().enabled = true;
+            startRecording (engine);
+            int64 clock = 0;
+            const auto peak = play (engine, clock, barSamples - block, { { 50000, on (55) } }); // played during the count-in
+            expectEquals (engine.sequencer().currentStep.load(), -1, "the sequencer waits for the count-in");
+            expect (peak > 0.05f, "the count-in clicks");
+            expectEquals ((int) engine.metronome().clicks.load(), 4);
+            expectEquals ((int) engine.metronome().accents.load(), 1);
+
+            play (engine, clock, 4 * stepSamples, { { barSamples, on (60) } });
+            engine.applyRecordedNotes();
+            const auto& p = firstPattern (engine);
+            expect (p.trigs[0].on && p.trigs[0].note == 60, "the note on the bar line is step 1");
+            expectEquals (p.trigs[0].nudge, 0, "exactly one bar late, not a sample more");
+            int trigsOn = 0;
+            for (auto& t : p.trigs) trigsOn += t.on ? 1 : 0;
+            expectEquals (trigsOn, 1, "the note played while counting in isn't recorded");
+        }
+
+        beginTest ("the Simple sequencer is never recorded into");
+        {
+            HostEngine engine (offlineIn ("record-simple"));
+            startRecording (engine);
+            engine.sequencer().mode = (int) StepSequencer::Mode::simple;
+            int64 clock = 0;
+            play (engine, clock, barSamples, { { 1000, on (60) } });
+            engine.applyRecordedNotes();
+            expect (firstPattern (engine).isEmpty());
+        }
+    }
+};
+
+//==============================================================================
+class ComputerKeyboardTests final : public UnitTest
+{
+public:
+    ComputerKeyboardTests() : UnitTest ("Computer keyboard", "unit") {}
+
+    void runTest() override
+    {
+        beginTest ("the keys are laid out like a piano, two octaves from Z");
+        {
+            expectEquals (ComputerKeyboard::semitoneOf ('z'), 0);
+            expectEquals (ComputerKeyboard::semitoneOf ('s'), 1);
+            expectEquals (ComputerKeyboard::semitoneOf (','), 12);
+            expectEquals (ComputerKeyboard::semitoneOf ('q'), 12);
+            expectEquals (ComputerKeyboard::semitoneOf ('Q'), 12, "caps lock doesn't matter");
+            expectEquals (ComputerKeyboard::semitoneOf ('i'), 24);
+            expectEquals (ComputerKeyboard::semitoneOf ('a'), -1);
+            expectEquals (ComputerKeyboard::semitoneOf (' '), -1, "space stays Play");
+        }
+
+        beginTest ("pressed keys play and record notes, moved by the transpose");
+        {
+            HostEngine engine (offlineIn ("keys-record"));
+            ComputerKeyboard keys (engine.sequencer());
+            engine.sequencer().keysTranspose = 12;
+            startRecording (engine);
+            int64 clock = 0;
+            play (engine, clock, block);
+
+            expect (keys.press ('z'));
+            expect (keys.press ('z'), "holding it again changes nothing");
+            play (engine, clock, block);
+            expect (keys.release ('z'));
+            expect (! keys.release ('z'));
+            play (engine, clock, block);
+            engine.applyRecordedNotes();
+
+            const auto& t = firstPattern (engine).trigs[0];
+            expect (t.on, "recorded on step 1");
+            expectEquals (t.note, 72, "Z plays C4 with +12");
+        }
+
+        beginTest ("with Keys off nothing plays; releaseAll ends every held note");
+        {
+            HostEngine engine (offlineIn ("keys-off"));
+            ComputerKeyboard keys (engine.sequencer());
+            engine.sequencer().keysEnabled = false;
+            expect (! keys.press ('x'));
+            engine.sequencer().keysEnabled = true;
+            expect (keys.press ('x'));
+            expect (keys.press ('i'));
+            keys.releaseAll();
+            expect (! keys.release ('x') && ! keys.release ('i'));
+        }
+    }
+};
+
+static LiveTimingTests liveTimingTests;
+static TransportAndClickTests transportAndClickTests;
+static LiveRecordingTests liveRecordingTests;
+static ComputerKeyboardTests computerKeyboardTests;

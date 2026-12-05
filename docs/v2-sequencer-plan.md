@@ -1,6 +1,6 @@
 # MiniHost v2: the pattern sequencer
 
-Status: phase 1 is built; phases 2 and 3 are still to do.
+Status: phases 1 and 2 are built; phase 3 is still to do.
 
 ## Goal
 
@@ -90,7 +90,7 @@ Each phase ends with a usable, tested release:
    - patterns, queued switching and chains;
    - the switch, the grid and the step inspector;
    - the session format.
-2. **Recording and playing:** live recording, quantize, chromatic mode, metronome and tap tempo.
+2. **Recording and playing** (built): live recording from a MIDI or the computer keyboard, on or off the grid; quantize with a strength; chromatic play from the computer keyboard with transpose; a metronome with volume, beats per bar and a one-bar count-in; tap tempo.
 3. **Editing and MIDI:** copy, paste and clear, temporary save and reload, MIDI program change.
 
 Tests carry on as in v1:

@@ -362,6 +362,97 @@ public:
             expect (ui.getStepButton (0).isVisible() && ! view.isVisible(), "back to the 8 knobs");
         }
 
+        beginTest ("playing live: record a phrase from the computer keys with count-in and click, quantize it, tap the tempo");
+        {
+            auto& live = ui.getLivePanel();
+            auto& keys = ui.getComputerKeyboard();
+            auto& view = ui.getPatternView();
+            auto& project = engine->patternProject();
+            const auto readLog = [] { return testutil::outDir().getChildFile ("tests.log").loadFileAsString(); };
+            const int target = 5; // A06, empty
+
+            if (seq.playing.load()) { ui.getPlayButton().triggerClick(); testutil::pumpFor (200, &overall); }
+            ui.getModeButton().triggerClick();
+            testutil::pumpFor (200, &overall);
+            view.getPatternButton (target).triggerClick();
+            testutil::pumpFor (100, &overall);
+            expect (project.patterns[target].isEmpty(), "starting from an empty pattern");
+            expect (live.getRecordButton().isEnabled(), "Record is available in the Pattern sequencer");
+
+            for (auto* b : { &live.getCountInButton(), &live.getClickButton(), &live.getRecordButton() })
+                b->triggerClick();
+            testutil::pumpFor (150, &overall);
+            expect (seq.recording.load() && engine->transport().countIn.load() && engine->metronome().enabled.load(),
+                    "Record, Count-in and Click are on");
+
+            seq.bpm = 120.0;
+            const auto clicksBefore = engine->metronome().clicks.load();
+            ui.getPlayButton().triggerClick();
+            expect (testutil::pumpUntil ([&] { return engine->transport().countingIn.load(); }, 1000, &overall), "counting in");
+            expectEquals (seq.currentStep.load(), -1, "the pattern waits for the count-in");
+            expect (testutil::pumpUntil ([&] { return seq.currentStep.load() >= 0; }, 4000, &overall), "the count-in ended");
+            expect (engine->metronome().clicks.load() - clicksBefore >= 4, "the click counted the bar in");
+
+            // A phrase on the computer keyboard: C3, E3, G3, a beat apart, each held briefly
+            for (auto key : { 'z', 'c', 'b' })
+            {
+                expect (keys.press ((juce_wchar) key));
+                testutil::pumpFor (150, &overall);
+                keys.release ((juce_wchar) key);
+                testutil::pumpFor (350, &overall);
+            }
+            testutil::pumpFor (300, &overall); // the engine's timer writes the notes
+
+            std::vector<int> recorded;
+            for (auto& t : project.patterns[target].trigs)
+                if (t.on) recorded.push_back (t.note);
+            expect (recorded == std::vector<int> { 60, 64, 67 }, "recorded " + String ((int) recorded.size()) + " notes");
+
+            auto log = readLog();
+            for (auto text : { "ui: record on", "ui: count-in on", "ui: click on", "transport: counting in 4 beats",
+                               "transport: count-in done", "ui: key Z plays C3", "record: A06 step", " G3, velocity 100" })
+                expect (log.contains (text), "the log has '" + String (text) + "'");
+
+            // Quantize the take fully
+            live.getRecordButton().triggerClick();
+            live.getStrengthSlider().setValue (100, sendNotificationSync);
+            live.getApplyButton().triggerClick();
+            testutil::pumpFor (200, &overall);
+            for (auto& t : project.patterns[target].trigs)
+                expectEquals (t.nudge, 0);
+            expect (readLog().contains ("ui: quantize A06 100%"));
+
+            // The take plays back
+            const auto notesBefore = seq.notesSent.load();
+            testutil::pumpFor (2200, &overall);
+            expect (seq.notesSent.load() - notesBefore >= 3, "the recorded notes play");
+
+            // Tap tempo: four taps 250 ms apart is about 240 BPM
+            for (int i = 0; i < 4; ++i)
+            {
+                live.getTapButton().triggerClick();
+                testutil::pumpFor (250, &overall);
+            }
+            expect (seq.bpm.load() > 190.0 && seq.bpm.load() < 290.0, "tapped " + String (seq.bpm.load()));
+            expectEquals (ui.getBpmSlider().getValue(), seq.bpm.load(), "the BPM control shows it");
+            expect (readLog().contains ("ui: tap tempo "));
+
+            // A screenshot of the live controls
+            const auto screenshot = testutil::outDir().getChildFile ("live-recording.png");
+            screenshot.deleteFile();
+            if (FileOutputStream out (screenshot); out.openedOk())
+                PNGImageFormat().writeImageToStream (ui.createComponentSnapshot (ui.getLocalBounds()), out);
+
+            // Back to where the next tests expect: Simple sequencer playing at 120 BPM, no click
+            for (auto* b : { &live.getCountInButton(), &live.getClickButton() })
+                b->triggerClick();
+            ui.getBpmSlider().setValue (120.0, sendNotificationSync);
+            view.getPatternButton (0).triggerClick();
+            ui.getModeButton().triggerClick();
+            testutil::pumpFor (300, &overall);
+            expect (seq.playing.load() && seq.mode.load() == (int) StepSequencer::Mode::simple && ! engine->metronome().enabled.load());
+        }
+
         beginTest ("Bypass bypasses the effect and sound continues");
         if (delay)
         {

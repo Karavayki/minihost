@@ -43,6 +43,11 @@ public:
     void stop (juce::MidiBuffer&, int channel) override;
     int getCurrentStep() const override { return currentStep.load(); }
 
+    // Where a sample of the block just rendered fell: the pattern, how many steps after
+    // it started, and its length. For live recording; audio thread, after render().
+    struct Position { int pattern, length; double steps; };
+    Position positionOf (int sampleInBlock, int blockLength) const;
+
     // For tests: makes chance and percentage conditions repeatable
     void setRandomSeed (juce::int64 seed) { random.setSeed (seed); }
 

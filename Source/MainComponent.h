@@ -3,6 +3,7 @@
 #include "HostEngine.h"
 #include "ToolWindow.h"
 #include "PatternView.h"
+#include "LivePanel.h"
 
 // Knob for a step's note. Values are MIDI note numbers from C0 to C5. In
 // C major / A minor mode, turning the knob or typing a note lands on white keys only.
@@ -32,6 +33,9 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+    bool keyStateChanged (bool isKeyDown) override;
+    void focusLost (FocusChangeType) override;
+    void handleCommandMessage (int) override;
 
     // The GUI tests drive the real controls through these
     juce::Button& getPlayButton()                   { return playButton; }
@@ -39,6 +43,8 @@ public:
     juce::Button& getScaleButton()                  { return scaleButton; }
     juce::Button& getModeButton()                   { return modeButton; }
     PatternView& getPatternView()                   { return patternView; }
+    LivePanel& getLivePanel()                       { return livePanel; }
+    ComputerKeyboard& getComputerKeyboard()         { return keyboard; }
     juce::Button& getStepButton (int step)          { return steps[(size_t) step].gate; }
     NoteKnob& getNoteKnob (int step)                { return steps[(size_t) step].note; }
     juce::Slider& getVelocityKnob (int step)        { return steps[(size_t) step].velocity; }
@@ -98,6 +104,8 @@ private:
     std::array<StepColumn, StepSequencer::numSteps> steps;
     std::array<SlotRow, HostEngine::numSlots> slots;
     PatternView patternView;
+    ComputerKeyboard keyboard;
+    LivePanel livePanel;
     std::unique_ptr<ToolWindow> pluginListWindow, audioSettingsWindow;
 
     juce::Rectangle<int> stepArea; // the step columns plus the playhead strip above them

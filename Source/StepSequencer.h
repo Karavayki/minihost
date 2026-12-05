@@ -4,6 +4,9 @@
 #include "Notes.h"
 #include "NotePlayer.h"
 #include "PatternPlayer.h"
+#include "LiveRecorder.h"
+#include "Timeline.h"
+#include <juce_audio_devices/juce_audio_devices.h>
 #include <array>
 #include <atomic>
 
@@ -14,6 +17,9 @@
 //  - Simple: the 8-step row (SimplePlayer below), with its data in this class;
 //  - Pattern: banks of patterns, played singly or in chains (PatternPlayer).
 // Whichever is active, this node sends MIDI clock and handles Play and Stop.
+//
+// Live notes, from MIDI inputs (the graph routes them here) and the computer keyboard,
+// pass through it to the synth, and are recorded into the pattern while recording.
 // The GUI changes everything through atomics, so the audio thread never waits on a lock.
 class StepSequencer final : public juce::AudioProcessor
 {
@@ -28,8 +34,12 @@ public:
         std::atomic<int> velocity { 100 }; // 1..127
     };
 
-    StepSequencer() : AudioProcessor (BusesProperties()) // MIDI out only, no audio
+    StepSequencer() : AudioProcessor (BusesProperties()) // MIDI in and out, no audio
     {
+        keyboard.reset (44100.0);
+        live.ensureSize (4096);
+        rendered.ensureSize (4096);
+
         // Something to hear the first time Play is pressed
         const int pattern[numSteps] = { 48, 55, 60, 55, 51, 55, 58, 55 };
         for (int i = 0; i < numSteps; ++i)
@@ -54,6 +64,19 @@ public:
     // MIDI Start, Stop and Clock (24 ticks per beat) to the synth, for synths that sync to MIDI clock
     std::atomic<bool> sendMidiClock { true };
 
+    // Live playing and recording
+    std::atomic<bool> recording { false };          // record live notes into the playing pattern
+    std::atomic<bool> quantizeRecording { false };  // record them on the grid, without nudge
+    std::atomic<bool> keysEnabled { true };         // the computer keyboard plays the synth
+    std::atomic<int> keysTranspose { 0 };           // semitones, for the computer keyboard
+    LiveRecorder recorder;
+
+    // Message thread: a note from the computer keyboard
+    void addKeyboardNote (const juce::MidiMessage& m) { keyboard.addMessageToQueue (m); }
+
+    // The transport, for the count-in. Without one, playback starts at once.
+    void setTimeline (const Timeline* t) { timeline = t; }
+
     // Counters for the log heartbeat and the tests
     std::atomic<juce::uint64> blocksProcessed { 0 };
     std::atomic<juce::uint64> notesSent { 0 };
@@ -75,6 +98,7 @@ public:
     void prepareToPlay (double newSampleRate, int) override
     {
         sampleRate = newSampleRate > 0 ? newSampleRate : 44100.0;
+        keyboard.reset (sampleRate);
         simple.prepare (sampleRate);
         patterns.prepare (sampleRate);
     }
@@ -84,13 +108,20 @@ public:
     void processBlock (juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi) override
     {
         audio.clear();
-        midi.clear();
         blocksProcessed.fetch_add (1, std::memory_order_relaxed);
 
         const int numSamples = audio.getNumSamples();
         const int channel = juce::jlimit (1, 16, midiChannel.load());
         const bool clock = sendMidiClock.load();
         readPlayHead();
+
+        // Live notes always reach the synth, playing or not
+        live.clear();
+        live.addEvents (midi, 0, numSamples, 0);
+        if (keysEnabled.load())
+            keyboard.removeNextBlockOfMessages (live, numSamples);
+        midi.clear();
+        midi.addEvents (live, 0, numSamples, 0);
 
         if (! playing.load())
         {
@@ -102,20 +133,26 @@ public:
                     midi.addEvent (juce::MidiMessage::midiStop(), 0);
                 wasPlaying = false;
                 currentStep = -1;
+                recorder.forgetHeldNotes();
             }
             return;
         }
 
         const auto wanted = mode.load() == (int) Mode::pattern ? Mode::pattern : Mode::simple;
+        int startAt = 0; // where in this block playback starts, after a count-in
         if (! wasPlaying)
         {
+            startAt = timeline != nullptr ? timeline->samplesBeforeStart (numSamples) : 0;
+            if (startAt >= numSamples)
+                return; // still counting in
+
             wasPlaying = true;
             activeMode = wanted;
             clockPosition = 0.0;
             nextClockAt = 0.0;
             player().start();
             if (clock)
-                midi.addEvent (juce::MidiMessage::midiStart(), 0);
+                midi.addEvent (juce::MidiMessage::midiStart(), startAt);
         }
         else if (wanted != activeMode)
         {
@@ -127,7 +164,7 @@ public:
 
         // Clock ticks first, so at any sample they come before the notes
         const double samplesPerTick = sampleRate * 60.0 / juce::jlimit (20.0, 300.0, bpm.load()) / 24.0;
-        for (int i = 0; i < numSamples; ++i, clockPosition += 1.0)
+        for (int i = startAt; i < numSamples; ++i, clockPosition += 1.0)
         {
             if (clockPosition >= nextClockAt)
             {
@@ -137,13 +174,19 @@ public:
             }
         }
 
-        player().render (midi, numSamples, channel);
+        const int played = numSamples - startAt;
+        rendered.clear();
+        player().render (rendered, played, channel);
+        midi.addEvents (rendered, 0, played, startAt);
         currentStep = player().getCurrentStep();
+
+        if (recording.load() && activeMode == Mode::pattern)
+            record (startAt, played);
     }
 
     //==============================================================================
     const juce::String getName() const override              { return "Step sequencer"; }
-    bool acceptsMidi() const override                         { return false; }
+    bool acceptsMidi() const override                         { return true; }
     bool producesMidi() const override                        { return true; }
     bool isMidiEffect() const override                        { return true; }
     double getTailLengthSeconds() const override              { return 0.0; }
@@ -228,6 +271,27 @@ private:
         int activeNote = -1;
     };
 
+    // Hands this block's live notes to the recorder, with where in the pattern each fell
+    void record (int startAt, int played)
+    {
+        const bool onGrid = quantizeRecording.load();
+        for (const auto meta : live)
+        {
+            if (meta.samplePosition < startAt)
+                continue; // played during the count-in
+
+            const auto m = meta.getMessage();
+            if (! m.isNoteOnOrOff())
+                continue;
+
+            const auto at = patterns.positionOf (meta.samplePosition - startAt, played);
+            if (m.isNoteOn())
+                recorder.noteOn (at.pattern, at.steps, at.length, m.getNoteNumber(), m.getVelocity(), onGrid);
+            else
+                recorder.noteOff (at.pattern, at.steps, m.getNoteNumber());
+        }
+    }
+
     void readPlayHead()
     {
         if (auto* host = getPlayHead())
@@ -242,6 +306,10 @@ private:
     }
 
     NotePlayer& player() { return activeMode == Mode::pattern ? static_cast<NotePlayer&> (patterns) : simple; }
+
+    juce::MidiMessageCollector keyboard; // computer-keyboard notes, from the message thread
+    juce::MidiBuffer live, rendered;     // reused every block, so the audio thread doesn't allocate
+    const Timeline* timeline = nullptr;
 
     SimplePlayer simple { *this };
     PatternPlayer patterns { bpm, scale, notesSent };

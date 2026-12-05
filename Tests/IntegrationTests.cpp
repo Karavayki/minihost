@@ -379,7 +379,7 @@ public:
             engine.clearSlot (0);
             renderSeconds (engine, 0.1);
             expectEquals (renderSeconds (engine, 0.5), 0.0f, "silent without a synth");
-            expectEquals (engine.getNumConnections(), 0);
+            expect (! engine.isChainConnected());
         }
 
         beginTest ("the Pattern sequencer plays a real synth: notes, retrigs and a chain");
@@ -412,6 +412,62 @@ public:
                 logMessage ("    " + String (notes) + " notes, peak " + String (Decibels::gainToDecibels (peak), 1) + " dB");
                 expect (peak > 0.001f, "audible");
                 expectEquals (notes, 8 + 3 + 1 + 4 + 3, "A: 8 trigs and 3 retrigs; B: 1 note; A again for 8 steps: 4 trigs and 3 retrigs");
+                expectEquals ((int) engine.meter.nonFiniteSamples.load(), 0);
+            }
+        }
+
+        beginTest ("a phrase recorded live through a real synth is heard while recording, and plays back");
+        {
+            HostEngine engine (offline (scanDir));
+            const auto synth = testutil::pickPlugin (engine.knownPlugins, true, testutil::preferredSynths());
+            expect (synth.has_value());
+            if (synth)
+            {
+                engine.loadPlugin (0, *synth);
+                expect (waitForLoads (engine));
+
+                auto& seq = engine.sequencer();
+                seq.mode = (int) StepSequencer::Mode::pattern;
+                seq.bpm = 120.0;
+                seq.recording = true;
+                seq.playing = true;
+
+                // One pass of A01 (2 s), playing four notes a beat apart as from a MIDI keyboard
+                const int step = 6000, block = 512;
+                AudioBuffer<float> buffer (2, block);
+                float peakWhileRecording = 0.0f;
+                for (int64 at = 0; at < 16 * step; at += block)
+                {
+                    MidiBuffer in;
+                    for (int n = 0; n < 4; ++n)
+                    {
+                        const int64 noteAt = (int64) n * 4 * step + 1000; // 4/24 of a step late
+                        if (noteAt >= at && noteAt < at + block)
+                            in.addEvent (MidiMessage::noteOn (1, 48 + 5 * n, (uint8) 100), (int) (noteAt - at));
+                        if (noteAt + 2 * step >= at && noteAt + 2 * step < at + block)
+                            in.addEvent (MidiMessage::noteOff (1, 48 + 5 * n), (int) (noteAt + 2 * step - at));
+                    }
+                    buffer.clear();
+                    engine.renderOffline (buffer, in);
+                    peakWhileRecording = jmax (peakWhileRecording, buffer.getMagnitude (0, block));
+                }
+                engine.applyRecordedNotes();
+                seq.recording = false;
+
+                const auto& p = engine.patternProject().patterns[0];
+                int recorded = 0;
+                for (int n = 0; n < 4; ++n)
+                {
+                    const auto& t = p.trigs[(size_t) (n * 4)];
+                    recorded += t.on && t.note == 48 + 5 * n && t.nudge == 4 && exactlyEqual (t.length, 2.0) ? 1 : 0;
+                }
+                expectEquals (recorded, 4, "four notes on steps 1, 5, 9 and 13, nudged 4/24 late, two steps long");
+                expect (peakWhileRecording > 0.001f, "the synth was heard while recording");
+
+                const auto notesBefore = seq.notesSent.load();
+                const float peak = renderSeconds (engine, 2.0);
+                expectEquals ((int) (seq.notesSent.load() - notesBefore), 4, "the take plays back");
+                expect (peak > 0.001f, "audible");
                 expectEquals ((int) engine.meter.nonFiniteSamples.load(), 0);
             }
         }

@@ -27,7 +27,7 @@ namespace
     }
 }
 
-MainComponent::MainComponent (HostEngine& e) : engine (e), patternView (e)
+MainComponent::MainComponent (HostEngine& e) : engine (e), patternView (e), keyboard (e.sequencer()), livePanel (e, keyboard)
 {
     auto& seq = engine.sequencer();
 
@@ -74,6 +74,7 @@ MainComponent::MainComponent (HostEngine& e) : engine (e), patternView (e)
     };
     addAndMakeVisible (modeButton);
     addChildComponent (patternView);
+    addAndMakeVisible (livePanel);
 
     scaleNotice.setColour (Label::textColourId, attention);
     scaleNotice.setMinimumHorizontalScale (0.7f);
@@ -163,8 +164,21 @@ MainComponent::MainComponent (HostEngine& e) : engine (e), patternView (e)
     refreshPattern();
     refreshSlots();
 
+    // Buttons and combo boxes leave the keys to the window, so the computer keyboard keeps
+    // playing notes after a click. Text boxes still take focus while they're edited.
+    std::function<void (Component&)> leaveKeysToWindow = [&] (Component& parent)
+    {
+        for (auto* child : parent.getChildren())
+        {
+            if (dynamic_cast<Button*> (child) != nullptr || dynamic_cast<ComboBox*> (child) != nullptr)
+                child->setWantsKeyboardFocus (false);
+            leaveKeysToWindow (*child);
+        }
+    };
+    leaveKeysToWindow (*this);
+
     setWantsKeyboardFocus (true);
-    setSize (780, 680);
+    setSize (780, 680 + LivePanel::preferredHeight + 8);
     startTimerHz (30);
 }
 
@@ -210,11 +224,30 @@ void MainComponent::setMode (StepSequencer::Mode mode)
 
 bool MainComponent::keyPressed (const KeyPress& key)
 {
+    if (ComputerKeyboard::isNoteKey (key.getTextCharacter()) && ! key.getModifiers().isCommandDown()
+        && engine.sequencer().keysEnabled.load())
+        return true; // keyStateChanged() plays it; don't let it reach anything else
+
     if (key != KeyPress::spaceKey)
         return false;
 
     playButton.setToggleState (! playButton.getToggleState(), sendNotification);
     return true;
+}
+
+bool MainComponent::keyStateChanged (bool)
+{
+    return keyboard.update();
+}
+
+void MainComponent::focusLost (FocusChangeType)
+{
+    keyboard.releaseAll(); // a key let go in another window would otherwise hang
+}
+
+void MainComponent::handleCommandMessage (int)
+{
+    refreshPattern(); // tap tempo changed the tempo
 }
 
 //==============================================================================
@@ -236,6 +269,7 @@ void MainComponent::refreshPattern()
         for (Component* c : std::initializer_list<Component*> { &column.gate, &column.note, &column.velocity })
             c->setVisible (! pattern);
     patternView.refresh();
+    livePanel.refresh();
     repaint();
 
     for (int i = 0; i < StepSequencer::numSteps; ++i)
@@ -518,6 +552,9 @@ void MainComponent::resized()
     scaleButton.setBounds (scaleRow.removeFromLeft (230));
     scaleRow.removeFromLeft (12);
     scaleNotice.setBounds (scaleRow);
+
+    area.removeFromTop (6);
+    livePanel.setBounds (area.removeFromTop (LivePanel::preferredHeight));
 
     auto bottom = area.removeFromBottom (24);
     audioStatus.setBounds (bottom.removeFromRight (300));

@@ -122,6 +122,25 @@ namespace pattern
 
     juce::String patternName (int index); // "A01" .. "F16"
 
+    //==============================================================================
+    // Live recording and quantizing
+
+    // Where a note played `stepsIntoPattern` steps after the pattern started lands: the
+    // nearest step, and how far off it was in 1/24ths of a step (0 when quantizing).
+    // A note just before the end lands on step 1 of the next pass, played early.
+    struct Placement
+    {
+        int step, nudge;
+        bool operator== (const Placement& o) const { return step == o.step && nudge == o.nudge; }
+    };
+    Placement placeNote (double stepsIntoPattern, int patternLength, bool quantize);
+
+    // The note length offered in the inspector that is closest to `steps`
+    double nearestLength (double steps);
+
+    // Pulls every trig's nudge toward the grid by `strengthPercent` (100 = exactly on it)
+    void quantize (Pattern&, int strengthPercent);
+
     // What changed between two versions of a pattern, as "before -> after" phrases for
     // the log, for example "swing 50% -> 66%" or "step 13: note G3 -> C4, velocity 100 -> 55"
     juce::StringArray describeChanges (const Pattern& before, const Pattern& after);

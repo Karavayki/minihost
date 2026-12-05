@@ -5,6 +5,7 @@
 #include "PluginScanner.h"
 #include "SampleGuard.h"
 #include "Transport.h"
+#include "Metronome.h"
 
 // The audio side of MiniHost: the device, the known plugins and this graph:
 //
@@ -75,8 +76,17 @@ public:
     // Audio
     juce::String getAudioStatus() const;
     bool isAudioRunning() const;
-    void renderOffline (juce::AudioBuffer<float>&); // offline mode only
+    // Offline mode only. liveInput plays as if from a MIDI keyboard, at its sample positions.
+    void renderOffline (juce::AudioBuffer<float>&, const juce::MidiBuffer& liveInput = {});
     int getNumConnections() const { return (int) graph.getConnections().size(); }
+    bool isChainConnected() const; // the sequencer reaches a synth
+
+    // Writes the notes recorded on the audio thread into the patterns. The engine's timer
+    // calls it; the offline tests call it directly.
+    void applyRecordedNotes();
+
+    Transport& transport()   { return *timeline; }
+    Metronome& metronome()   { return *click; }
 
     //==============================================================================
     // The session (pattern, chain and plugin states) is saved on quit and restored on start
@@ -133,6 +143,7 @@ private:
     void timerCallback() override;
     void reportBadAudio();
     void reportPatternChanges();
+    void reportCountIn();
     void logHeartbeat (bool stateChanged);
     void rebuildConnections();
     void connectAudio (juce::AudioProcessorGraph::NodeID from, juce::AudioProcessorGraph::NodeID to);
@@ -147,9 +158,10 @@ private:
 
     juce::AudioProcessorGraph graph;
     juce::AudioProcessorPlayer player;
-    std::unique_ptr<Transport> transport; // the play head plugins see; made once the sequencer exists
-    DeviceCallback deviceCallback { player, meter, transport };
-    juce::AudioProcessorGraph::Node::Ptr audioOutNode, midiInNode, sequencerNode;
+    std::unique_ptr<Transport> timeline; // the play head plugins see; made once the sequencer exists
+    DeviceCallback deviceCallback { player, meter, timeline };
+    juce::AudioProcessorGraph::Node::Ptr audioOutNode, midiInNode, sequencerNode, metronomeNode;
+    Metronome* click = nullptr; // owned by the graph
     StepSequencer* sequencerProcessor = nullptr; // owned by the graph
 
     pattern::Project patterns;
@@ -161,6 +173,7 @@ private:
 
     int timerTicks = 0, pendingLoads = 0;
     int loggedPlayingPattern = -1;
+    bool loggedCountingIn = false;
     juce::uint64 loggedDroppedEvents = 0;
     juce::uint64 callbacksAtLastHeartbeat = 0, notesAtLastHeartbeat = 0, blocksAtLastCheck = 0;
     bool wasPlaying = false, audioWasRunning = false;
