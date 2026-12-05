@@ -39,6 +39,7 @@ public:
         keyboard.reset (44100.0);
         live.ensureSize (4096);
         rendered.ensureSize (4096);
+        kept.ensureSize (4096);
 
         // Something to hear the first time Play is pressed
         const int pattern[numSteps] = { 48, 55, 60, 55, 51, 55, 58, 55 };
@@ -70,6 +71,13 @@ public:
     std::atomic<bool> keysEnabled { true };         // the computer keyboard plays the synth
     std::atomic<int> keysTranspose { 0 };           // semitones, for the computer keyboard
     LiveRecorder recorder;
+
+    // MIDI program change 0..95 from the MIDI input selects pattern A01..F16, queued while
+    // playing like a click on the pattern. Taken program changes don't go on to the synth.
+    static constexpr int programChangeOff = -1, programChangeAnyChannel = 0;
+    std::atomic<int> programChangeChannel { programChangeAnyChannel }; // or 1..16
+    std::atomic<int> lastProgramChange { -1 };        // the newest one taken, for the message thread; it resets it
+    std::atomic<juce::uint64> programChanges { 0 };   // taken, counted for the log and the tests
 
     // Message thread: a note from the computer keyboard
     void addKeyboardNote (const juce::MidiMessage& m) { keyboard.addMessageToQueue (m); }
@@ -105,6 +113,9 @@ public:
 
     void releaseResources() override {}
 
+    using juce::AudioProcessor::processBlock; // the double-precision version stays the base class's
+
+
     void processBlock (juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi) override
     {
         audio.clear();
@@ -120,6 +131,7 @@ public:
         live.addEvents (midi, 0, numSamples, 0);
         if (keysEnabled.load())
             keyboard.removeNextBlockOfMessages (live, numSamples);
+        takeProgramChanges();
         midi.clear();
         midi.addEvents (live, 0, numSamples, 0);
 
@@ -305,10 +317,41 @@ private:
         }
     }
 
+    bool isOurProgramChange (const juce::MidiMessage& m) const
+    {
+        const int listen = programChangeChannel.load();
+        return listen != programChangeOff && m.isProgramChange() && (listen == programChangeAnyChannel || m.getChannel() == listen);
+    }
+
+    // Program changes for us select a pattern; everything else in the live input stays
+    void takeProgramChanges()
+    {
+        if (std::none_of (live.begin(), live.end(), [this] (const auto& meta) { return isOurProgramChange (meta.getMessage()); }))
+            return; // the usual block: nothing to take, nothing copied
+
+        kept.clear();
+        for (const auto meta : live)
+        {
+            const auto m = meta.getMessage();
+            if (! isOurProgramChange (m))
+            {
+                kept.addEvent (m, meta.samplePosition);
+                continue;
+            }
+
+            const int program = m.getProgramChangeNumber();
+            if (program < pattern::numPatterns)
+                patterns.requestedPattern = program; // the player takes it at the change point, as a click would
+            lastProgramChange = program;
+            programChanges.fetch_add (1, std::memory_order_relaxed);
+        }
+        live.swapWith (kept);
+    }
+
     NotePlayer& player() { return activeMode == Mode::pattern ? static_cast<NotePlayer&> (patterns) : simple; }
 
     juce::MidiMessageCollector keyboard; // computer-keyboard notes, from the message thread
-    juce::MidiBuffer live, rendered;     // reused every block, so the audio thread doesn't allocate
+    juce::MidiBuffer live, rendered, kept; // reused every block, so the audio thread doesn't allocate
     const Timeline* timeline = nullptr;
 
     SimplePlayer simple { *this };

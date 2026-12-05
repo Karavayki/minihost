@@ -26,6 +26,9 @@ public:
 
     void releaseResources() override {}
 
+    using juce::AudioProcessor::processBlock; // the double-precision version stays the base class's
+
+
     void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override
     {
         buffer.clear();

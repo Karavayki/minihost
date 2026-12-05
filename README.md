@@ -45,8 +45,8 @@ cmake --build build
    the sequencer, so it can be recorded.
 
 When you quit, MiniHost saves both sequencers' notes, which sequencer is active, the
-selected pattern and chain, the live settings below, and the plugins with their settings. It restores them when
-you start it again.
+selected pattern and chain, the live and program change settings, and the plugins with
+their settings. It restores them when you start it again.
 
 ### Pattern sequencer
 
@@ -59,14 +59,18 @@ track on the synth and sends it notes, velocities, note lengths and clock, nothi
   pattern while playing queues it: it starts when the current pattern ends, or after
   **Change** steps if set ("Off" means the pattern's length). The line at the right shows
   the playing pattern, its pass, and the queued pattern.
+- **Program change:** a MIDI controller can choose patterns too. Program change 0 to 95
+  selects A01 to F16, queued the same way. The **PC** menu at the end of the pattern row
+  picks the MIDI channel it listens on (any, by default), or turns it off so program
+  changes go to the synth instead.
 - **Chains:** turn **Build** on and click patterns in the order they should play (up to 64),
   then turn it off. The chain plays in turn and loops, starting at the next change point if
   MiniHost is already playing; the playing pattern is shown in brackets. Choosing a pattern
-  by hand ends the chain, and **Clear** empties it.
+  by hand or by program change ends the chain, and **Clear** empties it.
 - **Pattern settings:**
   - up to 64 **Steps** in pages of 16; making a pattern longer copies its pages, and pages past its length can't be opened;
   - **Speed** from 1/8x to 2x of the tempo;
-  - **Tempo**: the tempo the pattern sets when it starts ("Same" keeps the current one);
+  - **Tempo**: the tempo the pattern sets when it starts, to one decimal place ("Same" keeps the current one);
   - **Swing**, from 50 to 80%;
   - **Chance**, from 0 to 100%, for trigs without a condition.
 - **Steps:** click an empty step to add a trig, click a trig to select it, and click the
@@ -84,6 +88,25 @@ track on the synth and sends it notes, velocities, note lengths and clock, nothi
     A condition overrides **Chance**.
   - **Retrig**, with rate (1/1 to 1/80, including triplet rates), length, and velocity fade.
 - **Fill** turns Fill mode on while held; **Latch** keeps it on.
+
+### Editing patterns
+
+The **Edit** row under the pattern settings copies, pastes and clears:
+
+- The three buttons after **Edit** choose what **Copy** and **Clear** act on: the selected
+  steps, the page shown, or the whole pattern. They follow what you click last: a step,
+  a page or a pattern. Shift-click steps to select several.
+- **Copy** (Ctrl+C) puts it on the clipboard, which holds one thing at a time; the text
+  next to the buttons shows what's on it. **Paste** (Ctrl+V) puts it back where that kind of
+  thing goes: a pattern into the pattern being edited, a page into the page shown, or
+  steps starting at the selected step, spaced as they were.
+- **Clear** (Delete) removes trigs. Clearing a pattern keeps its settings, such as its
+  length and swing.
+- **Temp save** keeps the pattern as it is now, without writing anything to disk, and
+  **Reload** brings that back. A pattern without a temp save reloads as it was when
+  MiniHost started.
+- Pressing **Paste**, **Clear** or **Reload** again straight away undoes it. The button says
+  **Undo** while it can.
 
 ### Playing live
 
@@ -106,14 +129,16 @@ The two rows under the sequencer switch:
   first beat of each bar is higher and louder. Beats per bar is also the count-in's length
   and the time signature plugins see.
 - **Tap tempo**: tap four times or more on the beat; a pause of two seconds starts again.
+  It sets a whole number of BPM.
 
 ### Tempo sync
 
-Plugins get the tempo, the time signature (Beats per bar over 4), the position in beats and bars, and whether MiniHost is
-playing, so tempo-synced delays, LFOs and arpeggiators follow the BPM control. Beat 1 is
-where step 1 starts. The synth also receives MIDI Start, Stop and Clock (24 ticks per
-beat), timed to the sample like the notes. When a pattern sets its own tempo, the BPM
-control changes with it.
+The **BPM** box takes one decimal place, such as 92.5, typed in; - and + step by whole BPM.
+Plugins get the tempo, the time signature (Beats per bar over 4), the position in beats
+and bars, and whether MiniHost is playing, so tempo-synced delays, LFOs and arpeggiators
+follow the BPM control. Beat 1 is where step 1 starts. The synth also receives MIDI
+Start, Stop and Clock (24 ticks per beat), timed to the sample like the notes. When a
+pattern sets its own tempo, the BPM control changes with it.
 
 ### Notes and scales
 
@@ -187,9 +212,9 @@ can keep working.
 
 | Suite | Checks |
 |---|---|
-| `unit` | Both sequencers' timing and MIDI clock are identical at every buffer size; the Pattern sequencer's nudge, swing, speed, lengths, retrigs, chance, every trig condition, Fill, queued patterns, change length, chains (including one built while playing) and pattern tempo play as specified, and notes that don't fit in a block are counted; live notes pass through to the synth; recording places notes on their steps with nudge, velocity and held length, with and without Rec on grid, overdubs on later passes and never writes the Simple sequencer; the count-in delays the first recorded note by exactly one bar; the click sounds once on every beat with the right accents and volume; quantize strength, tap tempo and the computer keyboard's layout and transpose work; edits are described for the log as before and after; edits reach the audio thread through the lock-free hand-over; plugins in the engine see the tempo and beat position; gate and tempo are exact, notes never stick, notes stay within each sequencer's range and in the scale, note names parse, the sample guard works, and sessions save and load; this README lists every source file, command-line option and note range |
-| `integration` | The scanner survives plugins built to crash and to hang (`Tests/fixtures`), the test run rejects LV2 plugins built to crash, hang and output NaN, every installed plugin that passes loads and plays without invalid output, a NaN plugin is contained in its slot, a synth with five effects plays, the Pattern sequencer plays a real synth through a chain of patterns, sessions restore, scan results are saved the moment a scan finishes, and parallel test runs give the same verdicts as one at a time |
-| `gui_e2e` | With a real window, audio device and plugins: scanning doesn't block the window; Play moves the playhead through all eight steps (checked on screen) and makes sound; steps, knobs, tempo, the scale switch and its amber markers, Bypass, Space and plugin editors work; the Pattern sequencer's screen switches in, takes trigs from the grid, edits a step, queues a pattern while playing, and builds a chain that then plays; a phrase played on the computer keyboard with count-in and click is recorded and then quantized, and tap tempo sets the BPM, with each of these checked in the log; and the UI never stalls |
+| `unit` | Both sequencers' timing and MIDI clock are identical at every buffer size; the Pattern sequencer's nudge, swing, speed, lengths, retrigs, chance, every trig condition, Fill, queued patterns, change length, chains (including one built while playing) and pattern tempo play as specified, and notes that don't fit in a block are counted; live notes pass through to the synth; recording places notes on their steps with nudge, velocity and held length, with and without Rec on grid, overdubs on later passes and never writes the Simple sequencer; the count-in delays the first recorded note by exactly one bar; the click sounds once on every beat with the right accents and volume; quantize strength, tap tempo and the computer keyboard's layout and transpose work; copy, paste and clear work on steps, pages and patterns, with undo by repeating, and temp save and reload too; program change selects patterns on the chosen channel, exactly at the change point, ends the chain and isn't passed to the synth; decimal tempos are shown, typed, stepped by whole BPM, saved and timed exactly; edits are described for the log as before and after; edits reach the audio thread through the lock-free hand-over; plugins in the engine see the tempo and beat position; gate and tempo are exact, notes never stick, notes stay within each sequencer's range and in the scale, note names parse, the sample guard works, and sessions save and load; this README lists every source file, command-line option and note range |
+| `integration` | The scanner survives plugins built to crash and to hang (`Tests/fixtures`), the test run rejects LV2 plugins built to crash, hang and output NaN, every installed plugin that passes loads and plays without invalid output, a NaN plugin is contained in its slot, a synth with five effects plays, the Pattern sequencer plays a real synth through a chain of patterns, steps copied into another pattern and chosen by program change play through a real synth, sessions restore, scan results are saved the moment a scan finishes, and parallel test runs give the same verdicts as one at a time |
+| `gui_e2e` | With a real window, audio device and plugins: scanning doesn't block the window; Play moves the playhead through all eight steps (checked on screen) and makes sound; steps, knobs, tempo, the scale switch and its amber markers, Bypass, Space and plugin editors work; the Pattern sequencer's screen switches in, takes trigs from the grid, edits a step, queues a pattern while playing, and builds a chain that then plays; a phrase played on the computer keyboard with count-in and click is recorded and then quantized, and tap tempo sets the BPM; steps, a page and a pattern are copied, pasted, undone and cleared through the edit row and the keyboard shortcuts, a temp save is reloaded and the reload undone, a program change from the MIDI input switches the pattern, and a typed decimal tempo is used, with each of these checked in the log; and the UI never stalls |
 | `app_smoke` | The `MiniHost` program itself starts, quits cleanly, restores its session, and plays a session with real plugins |
 
 To run one suite and see every check:
@@ -212,6 +237,8 @@ instead of waiting for ctest's timeout.
 | `Source/Pattern.*` | The Pattern sequencer's data: trigs, patterns, chains, conditions, save and load |
 | `Source/PatternPlayer.*` | Plays patterns on the audio thread, timed to the sample |
 | `Source/PatternView.*` | The Pattern sequencer's screen |
+| `Source/PatternEditor.*` | Copy, paste, clear, temp save and reload for patterns, with undo by repeating |
+| `Source/TempoSlider.h` | The tempo control: decimals typed in, whole BPM steps, "Same" for a pattern |
 | `Source/NotePlayer.h` | The interface both sequencers implement |
 | `Source/SnapshotSlot.h` | Hands edits over to the audio thread without locks |
 | `Source/Transport.h` | The play head plugins read: tempo, time signature, beat position, play state; owns the count-in |
@@ -232,7 +259,7 @@ instead of waiting for ctest's timeout.
 | `Source/Log.*` | Logging, the crash handler and the UI stall watchdog |
 | `Source/Main.cpp` | Program entry, command-line options |
 | `Tests/` | Test suites, deliberately broken plugins, and the smoke test script |
-| `docs/v2-sequencer-plan.md` | The plan for the Pattern sequencer, and its phases still to do |
+| `docs/v2-sequencer-plan.md` | The plan the Pattern sequencer was built to, in three phases |
 
 Command-line options, mainly for testing: `--data-dir <dir>` keeps settings, session and log
 in another folder, `--autoplay` presses Play after 1.5 seconds, and `--quit-after <seconds>`

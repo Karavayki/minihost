@@ -21,7 +21,8 @@ public:
     static bool isNoteKey (juce::juce_wchar key) { return semitoneOf (key) >= 0; }
 
     // Compares the note keys held on the real keyboard with the notes sounding, and
-    // starts or ends notes to match. Call it from keyStateChanged().
+    // starts or ends notes to match. Keys pressed with Ctrl or Alt are shortcuts and
+    // start no notes. Call it from keyStateChanged().
     bool update();
 
     // Starts or ends the note of one key. update() uses these; so do the tests,

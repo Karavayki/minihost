@@ -19,7 +19,7 @@ namespace
 class PatternView::StepButton final : public TextButton
 {
 public:
-    bool hasTrig = false, selected = false, playingNow = false, outside = false, marked = false;
+    bool hasTrig = false, selected = false, alsoSelected = false, playingNow = false, outside = false, marked = false;
     int velocity = 0;
 
     void paintButton (Graphics& g, bool over, bool down) override
@@ -37,10 +37,10 @@ public:
             g.fillRect (r.removeFromBottom (4.0f).withWidth (r.getWidth() * (float) velocity / 127.0f));
         }
 
-        if (selected)
+        if (selected || alsoSelected)
         {
-            g.setColour (Colours::white);
-            g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1.0f), 4.0f, 2.0f);
+            g.setColour (selected ? Colours::white : Colours::white.withAlpha (0.6f));
+            g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1.0f), 4.0f, selected ? 2.0f : 1.5f);
         }
 
         if (playingNow)
@@ -64,6 +64,7 @@ PatternView::PatternView (HostEngine& e) : engine (e)
     setUpPatternSettings();
     setUpGrid();
     setUpInspector();
+    setUpEditRow();
 
     refresh();
     rememberLoggedState();
@@ -122,6 +123,25 @@ void PatternView::setUpPatternBar()
         addAndMakeVisible (b);
     }
 
+    // MIDI program change in. Item IDs are the channel setting + 2.
+    programChangeBox.addItem ("PC: off", StepSequencer::programChangeOff + 2);
+    programChangeBox.addItem ("PC: any", StepSequencer::programChangeAnyChannel + 2);
+    for (int channel = 1; channel <= 16; ++channel)
+        programChangeBox.addItem ("PC: " + String (channel), channel + 2);
+    programChangeBox.setTooltip ("MIDI program change 0 to 95 from a MIDI controller selects A01 to F16, queued while playing. "
+                                 "Listens on any channel, or the one chosen here. Off: program changes go to the synth instead.");
+    programChangeBox.onChange = [this]
+    {
+        if (updating)
+            return;
+        const int channel = programChangeBox.getSelectedId() - 2;
+        engine.sequencer().programChangeChannel = channel;
+        mlog::info ("ui: program change in " + (channel == StepSequencer::programChangeOff ? String ("off")
+                                                : channel == StepSequencer::programChangeAnyChannel ? String ("on any channel")
+                                                : "on channel " + String (channel)));
+    };
+    addAndMakeVisible (programChangeBox);
+
     // While Build is on, each pattern clicked joins the chain
     chainBuild.setClickingTogglesState (true);
     chainBuild.setColour (TextButton::buttonOnColourId, attention.darker (0.4f));
@@ -164,7 +184,9 @@ void PatternView::setUpPatternSettings()
         {
             page = i;
             mlog::info ("ui: page " + String (i + 1));
+            scope = Scope::page; // Copy and Clear now act on this page
             refreshSteps();
+            refreshEditRow();
         };
         addAndMakeVisible (b);
     }
@@ -180,13 +202,14 @@ void PatternView::setUpPatternSettings()
     changeSlider.setTooltip ("Steps played before a queued pattern takes over. Off: the pattern's length.");
     changeSlider.onValueChange = [this] { edit ([this] { edited().changeLength = (int) changeSlider.getValue(); }); };
 
-    addSlider (tempoSlider, Slider::IncDecButtons, 0, 300, 38);
-    tempoSlider.textFromValueFunction = [] (double v) { return v <= 0 ? String ("Same") : String ((int) v); };
-    tempoSlider.setTooltip ("The tempo this pattern sets when it starts. Same: keep the current tempo.");
+    tempoSlider.setTextBoxStyle (Slider::TextBoxLeft, false, 42, 22);
+    tempoSlider.currentTempo = [this] { return engine.sequencer().bpm.load(); };
+    tempoSlider.setTooltip ("The tempo this pattern sets when it starts; type a value like 92.5 for decimals. "
+                            "Same: keep the current tempo.");
     tempoSlider.onValueChange = [this] { edit ([this] { edited().bpm = tempoSlider.getValue(); }); };
+    addAndMakeVisible (tempoSlider);
 
-    for (auto* s : { &changeSlider, &tempoSlider })
-        s->updateText(); // their text formats were set after their first value
+    changeSlider.updateText(); // its text format was set after its first value
 
     addSlider (swingSlider, Slider::LinearHorizontal, 50, 80);
     swingSlider.setTextValueSuffix ("%");
@@ -325,8 +348,14 @@ void PatternView::refresh()
         rememberLoggedState(); // the data changed without an edit here (a session load, for example)
 
     refreshPatternControls();
+    refreshInspector(); // keeps selectedStep inside the pattern
+    const int length = edited().length;
+    selectedSteps.erase (std::remove_if (selectedSteps.begin(), selectedSteps.end(), [length] (int step) { return step >= length; }),
+                         selectedSteps.end());
+    if (std::find (selectedSteps.begin(), selectedSteps.end(), selectedStep) == selectedSteps.end())
+        selectedSteps.insert (std::upper_bound (selectedSteps.begin(), selectedSteps.end(), selectedStep), selectedStep);
     refreshSteps();
-    refreshInspector();
+    refreshEditRow();
 }
 
 void PatternView::rememberLoggedState()
@@ -388,12 +417,20 @@ void PatternView::choosePattern (int index)
     }
 
     selectedStep = jmin (selectedStep, edited().length - 1);
+    selectedSteps = { selectedStep };
+    scope = Scope::pattern; // Copy and Clear now act on this pattern
     rememberLoggedState();
     refresh();
 }
 
 void PatternView::clickStep (int indexOnPage)
 {
+    if (ModifierKeys::currentModifiers.isShiftDown())
+    {
+        toggleStepInSelection (indexOnPage);
+        return;
+    }
+
     const int step = page * stepsPerPage + indexOnPage;
     if (step >= edited().length)
         return;
@@ -422,7 +459,147 @@ void PatternView::clickStep (int indexOnPage)
         mlog::info ("ui: " + patternName (getEditedPattern()) + " step " + String (step + 1) + " selected");
     }
 
+    selectedSteps = { selectedStep };
+    scope = Scope::steps; // Copy and Clear now act on this step
     changed();
+}
+
+void PatternView::toggleStepInSelection (int indexOnPage)
+{
+    const int step = page * stepsPerPage + indexOnPage;
+    if (step >= edited().length)
+        return;
+
+    // The inspected step stays selected: it's where pasted steps start
+    if (const auto it = std::find (selectedSteps.begin(), selectedSteps.end(), step); it == selectedSteps.end())
+        selectedSteps.insert (std::upper_bound (selectedSteps.begin(), selectedSteps.end(), step), step);
+    else if (step != selectedStep)
+        selectedSteps.erase (it);
+
+    scope = Scope::steps;
+    mlog::info ("ui: " + patternName (getEditedPattern()) + " " + describeSteps (selectedSteps) + " selected");
+    refreshSteps();
+    refreshEditRow();
+}
+
+//==============================================================================
+// The edit row
+void PatternView::setUpEditRow()
+{
+    const auto scopeTip = [] (const String& what) { return "Copy and Clear act on " + what; };
+    scopeSteps.setTooltip (scopeTip ("the selected steps. Shift-click steps to select more."));
+    scopePage.setTooltip (scopeTip ("the page shown"));
+    scopePattern.setTooltip (scopeTip ("the whole pattern. Clear removes its trigs and keeps its settings."));
+
+    const std::array<std::pair<TextButton*, Scope>, 3> scopes { { { &scopeSteps, Scope::steps },
+                                                                   { &scopePage, Scope::page },
+                                                                   { &scopePattern, Scope::pattern } } };
+    for (auto [button, s] : scopes)
+    {
+        button->setRadioGroupId (1003);
+        button->setClickingTogglesState (true);
+        button->setColour (TextButton::buttonOnColourId, Colour (0xff4a6a8a));
+        button->onClick = [this, s = s] { setScope (s); };
+        addAndMakeVisible (button);
+    }
+
+    copyButton.setTooltip ("Copy what's chosen on the left (Ctrl+C). The clipboard holds one thing at a time.");
+    copyButton.onClick = [this] { copySelection(); };
+    pasteButton.setTooltip ("Paste (Ctrl+V): a pattern into this pattern, a page into the page shown, or steps "
+                            "starting at the selected step. Press again straight away to undo.");
+    pasteButton.onClick = [this] { pasteClip(); };
+    clearButton.setTooltip ("Remove the trigs of what's chosen on the left (Delete); a pattern keeps its settings. "
+                            "Press again straight away to undo.");
+    clearButton.onClick = [this] { clearSelection(); };
+    saveButton.setTooltip ("Keep this pattern as it is now, to come back to with Reload. It isn't written to disk; "
+                           "MiniHost saves the session when you quit.");
+    saveButton.onClick = [this] { tempSave(); };
+    reloadButton.setTooltip ("Bring this pattern back as it was at its last Temp save, or when MiniHost started. "
+                             "Press again straight away to undo.");
+    reloadButton.onClick = [this] { reload(); };
+
+    clipLabel.setFont (FontOptions (13.0f));
+    clipLabel.setMinimumHorizontalScale (0.6f);
+    clipLabel.setColour (Label::textColourId, Colour (0xffb8bec6));
+
+    for (Component* c : std::initializer_list<Component*> { &editLabel, &copyButton, &pasteButton, &clearButton,
+                                                            &saveButton, &reloadButton, &clipLabel })
+        addAndMakeVisible (c);
+}
+
+void PatternView::setScope (Scope s)
+{
+    scope = s;
+    refreshEditRow();
+}
+
+Selection PatternView::getSelection() const
+{
+    return { scope, getEditedPattern(), page, selectedSteps, selectedStep };
+}
+
+void PatternView::runCommand (const std::function<String()>& command)
+{
+    flushEditLog(); // edits before the command get their own log line
+    mlog::info ("ui: " + command());
+    engine.patternsChanged();
+    rememberLoggedState(); // the command's line describes what it changed
+    refresh();
+}
+
+void PatternView::copySelection()
+{
+    mlog::info ("ui: " + engine.patternEditor().copy (engine.patternProject(), getSelection()));
+    refreshEditRow();
+}
+
+void PatternView::pasteClip()
+{
+    if (const auto kind = engine.patternEditor().clipScope())
+        scope = *kind; // the scope buttons show what the paste replaced
+    runCommand ([this] { return engine.patternEditor().paste (engine.patternProject(), getSelection()); });
+}
+
+void PatternView::clearSelection()
+{
+    runCommand ([this] { return engine.patternEditor().clear (engine.patternProject(), getSelection()); });
+}
+
+void PatternView::tempSave()
+{
+    mlog::info ("ui: " + engine.patternEditor().save (engine.patternProject(), getEditedPattern()));
+    refreshEditRow();
+}
+
+void PatternView::reload()
+{
+    runCommand ([this] { return engine.patternEditor().reload (engine.patternProject(), getEditedPattern()); });
+}
+
+void PatternView::refreshEditRow()
+{
+    const auto& editor = engine.patternEditor();
+    const auto& project = engine.patternProject();
+    const auto selection = getSelection();
+    using Command = Editor::Command;
+
+    scopeSteps.setButtonText (selectedSteps.size() == 1 ? "Step " + String (selectedStep + 1)
+                                                        : String ((int) selectedSteps.size()) + " steps");
+    scopePage.setButtonText ("Page " + String (page + 1));
+    scopePattern.setButtonText ("Pattern " + patternName (getEditedPattern()));
+    getScopeButton (scope).setToggleState (true, dontSendNotification);
+
+    pasteButton.setEnabled (editor.hasClip());
+    pasteButton.setButtonText (editor.wouldUndo (Command::paste, project, selection) ? "Undo paste" : "Paste");
+    clearButton.setButtonText (editor.wouldUndo (Command::clear, project, selection) ? "Undo clear" : "Clear");
+    reloadButton.setButtonText (editor.wouldUndo (Command::reload, project, selection) ? "Undo reload" : "Reload");
+    reloadButton.setTooltip (String ("Bring this pattern back as it was ")
+                             + (editor.hasTempSave (getEditedPattern()) ? "at its last Temp save" : "when MiniHost started (it has no Temp save)")
+                             + ". Press again straight away to undo.");
+
+    const auto clip = editor.describeClip();
+    clipLabel.setText (clip.isEmpty() ? String ("Clipboard empty") : "Copied: " + clip, dontSendNotification);
+    clipLabel.setTooltip (clipLabel.getText());
 }
 
 //==============================================================================
@@ -452,6 +629,7 @@ void PatternView::refreshPatternControls()
     }
 
     pageButtons[page]->setToggleState (true, dontSendNotification);
+    programChangeBox.setSelectedId (engine.sequencer().programChangeChannel.load() + 2, dontSendNotification);
 
     const auto& p = edited();
     patternLength.setValue (p.length, dontSendNotification);
@@ -502,6 +680,7 @@ void PatternView::refreshSteps()
         b->hasTrig = t.on;
         b->outside = step >= p.length;
         b->selected = step == selectedStep;
+        b->alsoSelected = step != selectedStep && std::find (selectedSteps.begin(), selectedSteps.end(), step) != selectedSteps.end();
         b->playingNow = step == shownPlayStep;
         b->velocity = t.velocity;
         b->marked = t.on && played != t.note;
@@ -636,11 +815,13 @@ void PatternView::resized()
     };
 
     auto row = area.removeFromTop (rowHeight);
-    place (row, patternLabel, 56);
+    place (row, patternLabel, 52);
     for (auto* b : bankButtons)
-        place (row, *b, 26, 1);
+        place (row, *b, 24, 1);
     row.removeFromLeft (8);
-    const int patternWidth = jmin (28, row.getWidth() / patternsPerBank);
+    programChangeBox.setBounds (row.removeFromRight (88));
+    row.removeFromRight (6);
+    const int patternWidth = jmin (28, row.getWidth() / patternsPerBank); // 28 fits "16"
     for (auto* b : patternButtons)
         place (row, *b, patternWidth, 0);
 
@@ -656,7 +837,7 @@ void PatternView::resized()
     place (row, changeLabel, 50);
     place (row, changeSlider, 80, 8);
     place (row, tempoLabel, 44);
-    place (row, tempoSlider, 80, 4);
+    place (row, tempoSlider, 84, 4);
     statusLabel.setBounds (row);
 
     area.removeFromTop (gap);
@@ -704,4 +885,19 @@ void PatternView::resized()
     chainBuild.setBounds (row.removeFromRight (50));
     row.removeFromRight (4);
     chainLabel.setBounds (row);
+
+    area.removeFromTop (gap);
+    row = area.removeFromTop (rowHeight);
+    place (row, editLabel, 34);
+    place (row, scopeSteps, 66, 1);
+    place (row, scopePage, 60, 1);
+    place (row, scopePattern, 96, 10);
+    place (row, copyButton, 50);
+    place (row, pasteButton, 80);
+    place (row, clearButton, 80, 10);
+    reloadButton.setBounds (row.removeFromRight (88));
+    row.removeFromRight (4);
+    saveButton.setBounds (row.removeFromRight (78));
+    row.removeFromRight (10);
+    clipLabel.setBounds (row);
 }

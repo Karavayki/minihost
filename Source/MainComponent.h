@@ -4,6 +4,7 @@
 #include "ToolWindow.h"
 #include "PatternView.h"
 #include "LivePanel.h"
+#include "TempoSlider.h"
 
 // Knob for a step's note. Values are MIDI note numbers from C0 to C5. In
 // C major / A minor mode, turning the knob or typing a note lands on white keys only.
@@ -48,7 +49,7 @@ public:
     juce::Button& getStepButton (int step)          { return steps[(size_t) step].gate; }
     NoteKnob& getNoteKnob (int step)                { return steps[(size_t) step].note; }
     juce::Slider& getVelocityKnob (int step)        { return steps[(size_t) step].velocity; }
-    juce::Slider& getBpmSlider()                    { return bpmSlider; }
+    TempoSlider& getBpmSlider()                     { return bpmSlider; }
     juce::Button& getBypassButton (int slot)        { return slots[(size_t) slot].bypass; }
     juce::Button& getEditButton (int slot)          { return slots[(size_t) slot].edit; }
     juce::String getSlotButtonText (int slot) const { return slots[(size_t) slot].plugin.getButtonText(); }
@@ -97,7 +98,8 @@ private:
 
     juce::TextButton playButton { "Play" }, scanButton { "Scan plugins" }, pluginListButton { "Plugin list..." },
                      audioButton { "Audio setup..." }, scaleButton, modeButton;
-    juce::Slider bpmSlider, gateSlider;
+    TempoSlider bpmSlider;
+    juce::Slider gateSlider;
     juce::Label bpmLabel { {}, "BPM" }, gateLabel { {}, "Gate" }, scaleLabel { {}, "Notes" },
                 scaleNotice, status, audioStatus;
 

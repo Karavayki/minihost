@@ -237,6 +237,7 @@ void HostEngine::timerCallback()
     reportPatternChanges();
     reportCountIn();
     applyRecordedNotes();
+    applyProgramChange();
 
     const bool playing = sequencer().playing.load();
     const bool audioRunning = isAudioRunning();
@@ -284,22 +285,22 @@ void HostEngine::reportBadAudio()
 void HostEngine::reportPatternChanges()
 {
     auto& seq = sequencer();
-    auto& player = seq.patternPlayer();
+    auto& patternPlayer = seq.patternPlayer();
     const bool patternPlaying = seq.playing.load() && seq.mode.load() == (int) StepSequencer::Mode::pattern;
 
-    if (const int playingNow = patternPlaying ? player.playingPattern.load() : -1; playingNow != loggedPlayingPattern)
+    if (const int playingNow = patternPlaying ? patternPlayer.playingPattern.load() : -1; playingNow != loggedPlayingPattern)
     {
         loggedPlayingPattern = playingNow;
         if (playingNow >= 0)
         {
-            const int chainPosition = player.chainPosition.load();
+            const int chainPosition = patternPlayer.chainPosition.load();
             mlog::info ("pattern: playing " + pattern::patternName (playingNow)
                         + (chainPosition >= 0 ? ", chain position " + String (chainPosition + 1) : String())
                         + ", tempo " + String (seq.bpm.load()));
         }
     }
 
-    if (const auto dropped = player.droppedEvents.load(); dropped != loggedDroppedEvents)
+    if (const auto dropped = patternPlayer.droppedEvents.load(); dropped != loggedDroppedEvents)
     {
         mlog::error ("pattern: " + String ((int64) (dropped - loggedDroppedEvents))
                      + " notes dropped because too many fell in one audio block");
@@ -357,6 +358,36 @@ void HostEngine::applyRecordedNotes()
     sendChangeMessage();
 }
 
+void HostEngine::applyProgramChange()
+{
+    const int program = sequencer().lastProgramChange.exchange (-1);
+    if (program < 0)
+        return;
+
+    if (program >= pattern::numPatterns)
+    {
+        mlog::info ("midi: program change " + String (program) + " ignored: 0 to 95 select A01 to F16");
+        return;
+    }
+
+    const bool queued = sequencer().playing.load() && sequencer().mode.load() == (int) StepSequencer::Mode::pattern;
+    mlog::info ("midi: program change " + String (program) + " " + (queued ? "queues " : "selects ") + pattern::patternName (program));
+
+    if (! patterns.chain.empty())
+    {
+        patterns.chain.clear();
+        patternsChanged();
+        mlog::info ("midi: chain ended by the program change");
+    }
+    sendChangeMessage();
+}
+
+void HostEngine::receiveMidi (MidiMessage m)
+{
+    m.setTimeStamp (Time::getMillisecondCounterHiRes() * 0.001); // the time base the player's collector expects
+    player.getMidiMessageCollector().addMessageToQueue (m);
+}
+
 bool HostEngine::isChainConnected() const
 {
     const auto& synth = slots[synthSlot].node;
@@ -395,7 +426,8 @@ void HostEngine::logHeartbeat (bool stateChanged)
                                           : String ("simple"))
                 + (seq.recording.load() ? String (", recording") : String())
                 + (click->enabled.load() ? ", clicks=" + String ((int64) click->clicks.load()) : String())
-                + ", bpm=" + String (seq.bpm.load()) + ", scale=" + notes::scaleName (notes::scaleFromInt (seq.scale.load())) + "}"
+                + (seq.programChanges.load() > 0 ? ", programChanges=" + String ((int64) seq.programChanges.load()) : String())
+                + ", bpm=" + pattern::tempoName (seq.bpm.load()) + ", scale=" + notes::scaleName (notes::scaleFromInt (seq.scale.load())) + "}"
                 + " chain{" + chain + "}");
 
     callbacksAtLastHeartbeat = callbacks;
@@ -748,6 +780,7 @@ void HostEngine::saveSession()
     root.setAttribute ("beatsPerBar", timeline->beatsPerBar.load());
     root.setAttribute ("click", click->enabled.load());
     root.setAttribute ("clickVolume", (double) click->volume.load());
+    root.setAttribute ("programChangeChannel", seq.programChangeChannel.load());
     root.setAttribute ("mode", seq.mode.load() == (int) StepSequencer::Mode::pattern ? "pattern" : "simple");
     root.setAttribute ("pattern", seq.patternPlayer().requestedPattern.load());
     root.addChildElement (patterns.toXml().release());
@@ -831,6 +864,8 @@ void HostEngine::restoreSession()
     timeline->beatsPerBar = jlimit (1, 16, xml->getIntAttribute ("beatsPerBar", 4));
     click->enabled = xml->getBoolAttribute ("click");
     click->volume = (float) jlimit (0.0, 1.0, xml->getDoubleAttribute ("clickVolume", 0.5));
+    seq.programChangeChannel = jlimit (StepSequencer::programChangeOff, 16,
+                                       xml->getIntAttribute ("programChangeChannel", StepSequencer::programChangeAnyChannel));
     seq.mode = (int) (xml->getStringAttribute ("mode") == "pattern" ? StepSequencer::Mode::pattern : StepSequencer::Mode::simple);
     seq.patternPlayer().requestedPattern = jlimit (0, pattern::numPatterns - 1, xml->getIntAttribute ("pattern"));
     if (auto* patternsXml = xml->getChildByName ("Patterns"))
@@ -838,6 +873,7 @@ void HostEngine::restoreSession()
     else
         patterns = pattern::Project();
     patternsChanged();
+    patternEditing.setSavedState (patterns); // Reload goes back to this
 
     if (auto* steps = xml->getChildByName ("Steps"))
     {

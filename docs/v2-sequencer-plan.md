@@ -1,6 +1,6 @@
 # MiniHost v2: the pattern sequencer
 
-Status: phases 1 and 2 are built; phase 3 is still to do.
+Status: all three phases are built.
 
 ## Goal
 
@@ -83,7 +83,7 @@ blocks that.
 
 Each phase ends with a usable, tested release:
 
-1. **Sequencer core:**
+1. **Sequencer core** (built):
    - the data model, `PatternPlayer` and the sequencer interface;
    - steps, pages, length, speed, note, velocity and length;
    - nudge, swing, chance, conditions, fill and retrigs;
@@ -91,7 +91,10 @@ Each phase ends with a usable, tested release:
    - the switch, the grid and the step inspector;
    - the session format.
 2. **Recording and playing** (built): live recording from a MIDI or the computer keyboard, on or off the grid; quantize with a strength; chromatic play from the computer keyboard with transpose; a metronome with volume, beats per bar and a one-bar count-in; tap tempo.
-3. **Editing and MIDI:** copy, paste and clear, temporary save and reload, MIDI program change.
+3. **Editing and MIDI** (built): copy, paste and clear for patterns, pages and steps, with
+   undo by repeating; temporary save and reload; MIDI program change in, on a chosen
+   channel (out is left out: it would change the synth's preset, against the constraints);
+   decimal BPM, which the features list asked for and no phase had claimed.
 
 Tests carry on as in v1:
 - unit tests for timing at every buffer size, every condition, retrig and nudge timing, and save and load;

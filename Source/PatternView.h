@@ -1,6 +1,7 @@
 #pragma once
 
 #include "HostEngine.h"
+#include "TempoSlider.h"
 
 // Note entry for the Pattern sequencer's step inspector. Values are MIDI note numbers;
 // in white-key mode, turning it or typing a note lands on white keys only.
@@ -17,8 +18,9 @@ public:
 };
 
 // The Pattern sequencer's screen: pattern and chain selection, pattern settings,
-// the 16-step grid for the page shown, and the inspector for the selected step.
-// Edits go to HostEngine::patternProject() and are published to the audio thread.
+// the 16-step grid for the page shown, the inspector for the selected step, and the
+// edit row (copy, paste, clear, temp save, reload). Edits go to
+// HostEngine::patternProject() and are published to the audio thread.
 class PatternView final : public juce::Component,
                           private juce::Timer
 {
@@ -34,6 +36,19 @@ public:
 
     // A line about steps that play a different note because of the white-key scale, or empty
     juce::String getScaleNotice() const;
+
+    // The edit row's commands, also on Ctrl+C, Ctrl+V and Delete. Copy and Clear act on
+    // what the scope buttons show: the selected steps, the page or the pattern.
+    void copySelection();
+    void pasteClip();
+    void clearSelection();
+    void tempSave();
+    void reload();
+    pattern::Selection getSelection() const;
+
+    // Shift-click on a step: adds it to the selected steps, or takes it out. Public so the
+    // GUI tests take the same path; their clicks carry no modifier keys.
+    void toggleStepInSelection (int indexOnPage);
 
     //==============================================================================
     // For the GUI tests
@@ -55,6 +70,16 @@ public:
     juce::Slider& getSwingSlider()                   { return swingSlider; }
     juce::Slider& getChanceSlider()                  { return chanceSlider; }
     juce::Slider& getConditionValue()                { return conditionValue; }
+    TempoSlider& getTempoSlider()                    { return tempoSlider; }
+    juce::Button& getScopeButton (pattern::Scope s)  { return s == pattern::Scope::steps ? scopeSteps : s == pattern::Scope::page ? scopePage : scopePattern; }
+    juce::Button& getCopyButton()                    { return copyButton; }
+    juce::Button& getPasteButton()                   { return pasteButton; }
+    juce::Button& getClearButton()                   { return clearButton; }
+    juce::Button& getTempSaveButton()                { return saveButton; }
+    juce::Button& getReloadButton()                  { return reloadButton; }
+    juce::ComboBox& getProgramChangeBox()            { return programChangeBox; }
+    juce::String getClipText() const                 { return clipLabel.getText(); }
+    pattern::Scope getScope() const                  { return scope; }
     juce::Slider& getConditionB()                    { return conditionB; }
     juce::ComboBox& getConditionBox()                { return conditionBox; }
     juce::ComboBox& getSpeedBox()                    { return speedBox; }
@@ -78,6 +103,10 @@ private:
     void setUpPatternSettings();
     void setUpGrid();
     void setUpInspector();
+    void setUpEditRow();
+    void setScope (pattern::Scope);
+    void runCommand (const std::function<juce::String()>&); // a paste, clear or reload: logs it and publishes
+    void refreshEditRow();
     void addSlider (juce::Slider&, juce::Slider::SliderStyle, double lowest, double highest, int textBoxWidth = 44);
     void addBox (juce::ComboBox&, const juce::StringArray& items, const juce::String& tooltip);
 
@@ -95,6 +124,8 @@ private:
 
     HostEngine& engine;
     int bank = 0, page = 0, selectedStep = 0;
+    std::vector<int> selectedSteps { 0 };            // includes selectedStep; more with Shift-click
+    pattern::Scope scope = pattern::Scope::steps;    // what Copy and Clear act on
     int shownPlayStep = -1, shownPlayingPattern = -1, shownRequested = -1, shownPass = 0;
     bool updating = false; // true while controls are set from the data, so their callbacks don't write back
 
@@ -110,8 +141,9 @@ private:
 
     juce::Label lengthLabel { {}, "Steps" }, speedLabel { {}, "Speed" }, changeLabel { {}, "Change" },
                 swingLabel { {}, "Swing" }, chanceLabel { {}, "Chance" }, tempoLabel { {}, "Tempo" };
-    juce::Slider patternLength, changeSlider, swingSlider, chanceSlider, tempoSlider;
-    juce::ComboBox speedBox;
+    juce::Slider patternLength, changeSlider, swingSlider, chanceSlider;
+    TempoSlider tempoSlider { true };
+    juce::ComboBox speedBox, programChangeBox;
 
     juce::OwnedArray<StepButton> stepButtons;
 
@@ -122,6 +154,10 @@ private:
     juce::Slider velocitySlider, nudgeSlider, conditionValue, conditionB, fadeSlider;
     juce::ComboBox trigLength, conditionBox, retrigRate, retrigLength;
     juce::ToggleButton retrigOn { "On" };
+
+    juce::Label editLabel { {}, "Edit" }, clipLabel;
+    juce::TextButton scopeSteps, scopePage, scopePattern, copyButton { "Copy" }, pasteButton { "Paste" },
+                     clearButton { "Clear" }, saveButton { "Temp save" }, reloadButton { "Reload" };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PatternView)
 };

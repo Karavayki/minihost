@@ -6,6 +6,7 @@
 #include "SampleGuard.h"
 #include "Transport.h"
 #include "Metronome.h"
+#include "PatternEditor.h"
 
 // The audio side of MiniHost: the device, the known plugins and this graph:
 //
@@ -45,6 +46,9 @@ public:
     // so the audio thread plays the new version.
     pattern::Project& patternProject()  { return patterns; }
     void patternsChanged();
+
+    // Copy, paste, clear, temporary save and reload for the patterns above
+    pattern::Editor& patternEditor()    { return patternEditing; }
     const Options& getOptions() const   { return options; }
 
     //==============================================================================
@@ -84,6 +88,14 @@ public:
     // Writes the notes recorded on the audio thread into the patterns. The engine's timer
     // calls it; the offline tests call it directly.
     void applyRecordedNotes();
+
+    // Follows up a program change the sequencer took: logs it and ends the chain, as
+    // choosing a pattern does. The timer calls it; the offline tests call it directly.
+    void applyProgramChange();
+
+    // A MIDI message as if from an enabled MIDI input device. For the GUI tests, which
+    // have no MIDI hardware.
+    void receiveMidi (juce::MidiMessage);
 
     Transport& transport()   { return *timeline; }
     Metronome& metronome()   { return *click; }
@@ -165,6 +177,7 @@ private:
     StepSequencer* sequencerProcessor = nullptr; // owned by the graph
 
     pattern::Project patterns;
+    pattern::Editor patternEditing;
     std::array<Slot, numSlots> slots;
     RejectedPlugins rejected;
     std::unique_ptr<juce::PropertiesFile> settings;

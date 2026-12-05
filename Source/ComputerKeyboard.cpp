@@ -29,6 +29,10 @@ int ComputerKeyboard::semitoneOf (juce_wchar key)
 
 bool ComputerKeyboard::update()
 {
+    // With Ctrl or Alt held, keys are shortcuts (Ctrl+C copies), so they start no notes
+    const auto mods = ModifierKeys::getCurrentModifiersRealtime();
+    const bool shortcut = mods.isCtrlDown() || mods.isAltDown() || mods.isCommandDown();
+
     bool changed = false;
     for (const char* row : { lowerRow, upperRow })
     {
@@ -36,8 +40,11 @@ bool ComputerKeyboard::update()
         {
             const auto key = (juce_wchar) row[i];
             const bool down = KeyPress::isKeyCurrentlyDown ((int) key);
-            if (down != (sounding.count (key) > 0))
-                changed |= down ? press (key) : release (key);
+            const bool sounds = sounding.count (key) > 0;
+            if (down && ! sounds && ! shortcut)
+                changed |= press (key);
+            else if (! down && sounds)
+                changed |= release (key);
         }
     }
     return changed;

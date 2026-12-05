@@ -420,7 +420,7 @@ public:
             testutil::pumpFor (200, &overall);
             for (auto& t : project.patterns[target].trigs)
                 expectEquals (t.nudge, 0);
-            expect (readLog().contains ("ui: quantize A06 100%"));
+            expect (readLog().contains ("ui: quantize A06 100%"), "the quantize is logged");
 
             // The take plays back
             const auto notesBefore = seq.notesSent.load();
@@ -435,7 +435,7 @@ public:
             }
             expect (seq.bpm.load() > 190.0 && seq.bpm.load() < 290.0, "tapped " + String (seq.bpm.load()));
             expectEquals (ui.getBpmSlider().getValue(), seq.bpm.load(), "the BPM control shows it");
-            expect (readLog().contains ("ui: tap tempo "));
+            expect (readLog().contains ("ui: tap tempo "), "the tapped tempo is logged");
 
             // A screenshot of the live controls
             const auto screenshot = testutil::outDir().getChildFile ("live-recording.png");
@@ -450,7 +450,141 @@ public:
             view.getPatternButton (0).triggerClick();
             ui.getModeButton().triggerClick();
             testutil::pumpFor (300, &overall);
-            expect (seq.playing.load() && seq.mode.load() == (int) StepSequencer::Mode::simple && ! engine->metronome().enabled.load());
+            expect (seq.playing.load() && seq.mode.load() == (int) StepSequencer::Mode::simple && ! engine->metronome().enabled.load(),
+                    "back to the Simple sequencer, playing, without the click");
+        }
+
+        beginTest ("editing patterns: copy, paste, undo, clear, temp save, reload, shortcuts, program change, decimal tempo");
+        {
+            using pattern::Scope;
+            auto& view = ui.getPatternView();
+            auto& project = engine->patternProject();
+            const auto readLog = [] { return testutil::outDir().getChildFile ("tests.log").loadFileAsString(); };
+            const auto click = [&] (Button& b) { b.triggerClick(); testutil::pumpFor (60, &overall); };
+            const auto press = [&] (const KeyPress& k) { ui.keyPressed (k); testutil::pumpFor (60, &overall); };
+            const auto stepsOn = [&] (int index)
+            {
+                std::vector<int> on;
+                for (int i = 0; i < pattern::maxSteps; ++i)
+                    if (project.patterns[(size_t) index].trigs[(size_t) i].on)
+                        on.push_back (i);
+                return on;
+            };
+            const int a09 = 8, a10 = 9;
+
+            ui.getModeButton().triggerClick(); // the Pattern sequencer, still playing
+            testutil::pumpFor (200, &overall);
+            click (view.getPatternButton (a09));
+            click (view.getPageButton (0));
+            expect (project.patterns[a09].isEmpty(), "A09 starts empty");
+
+            // Steps: two trigs, Shift-click to select both, copy, paste at step 9, paste again to undo
+            click (view.getStepButton (0));
+            click (view.getStepButton (2));
+            view.toggleStepInSelection (0);
+            expectEquals (view.getScopeButton (Scope::steps).getButtonText(), String ("2 steps"));
+            click (view.getCopyButton());
+            expectEquals (view.getClipText(), String ("Copied: A09 steps 1, 3"));
+            click (view.getStepButton (8)); // a click on an empty step adds a trig and selects it
+            click (view.getPasteButton());
+            expect (stepsOn (a09) == std::vector<int> { 0, 2, 8, 10 }, "pasted at steps 9 and 11");
+            expectEquals (view.getPasteButton().getButtonText(), String ("Undo paste"));
+            click (view.getPasteButton());
+            expect (stepsOn (a09) == std::vector<int> { 0, 2, 8 }, "the paste undone");
+            expectEquals (view.getPasteButton().getButtonText(), String ("Paste"));
+
+            // The keyboard: Ctrl+V pastes, Delete clears the selected step
+            press (KeyPress ('v', ModifierKeys::commandModifier, 0));
+            expect (stepsOn (a09) == std::vector<int> { 0, 2, 8, 10 }, "Ctrl+V pasted");
+            press (KeyPress (KeyPress::deleteKey));
+            expect (stepsOn (a09) == std::vector<int> { 0, 2, 10 }, "Delete cleared step 9");
+
+            // Pages: a longer pattern copies its pages; clear page 2, then paste page 1 into it
+            view.getLengthSlider().setValue (32, sendNotificationSync);
+            click (view.getPageButton (1));
+            expect (view.getScope() == Scope::page, "clicking a page makes it what Copy and Clear act on");
+            click (view.getClearButton());
+            expect (stepsOn (a09) == std::vector<int> { 0, 2, 10 }, "page 2 cleared");
+            click (view.getPageButton (0));
+            press (KeyPress ('c', ModifierKeys::commandModifier, 0));
+            click (view.getPageButton (1));
+            click (view.getPasteButton());
+            expect (stepsOn (a09) == std::vector<int> { 0, 2, 10, 16, 18, 26 }, "page 2 is page 1 again");
+
+            // Patterns: copy A09 into A10, clear A10, clear again to undo
+            click (view.getScopeButton (Scope::pattern));
+            click (view.getCopyButton());
+            click (view.getPatternButton (a10));
+            click (view.getPasteButton());
+            expect (project.patterns[a10] == project.patterns[a09], "A10 is a copy of A09");
+            click (view.getClearButton());
+            expect (stepsOn (a10).empty() && project.patterns[a10].length == 32, "A10's trigs gone, its length kept");
+            expectEquals (view.getClearButton().getButtonText(), String ("Undo clear"));
+            click (view.getClearButton());
+            expect (project.patterns[a10] == project.patterns[a09], "the clear undone");
+
+            // Temp save, an edit, Reload brings the save back, Reload again brings the edit back
+            click (view.getTempSaveButton());
+            click (view.getStepButton (15)); // step 32, on page 2
+            expect (project.patterns[a10].trigs[31].on, "a new trig on step 32");
+            click (view.getReloadButton());
+            expect (project.patterns[a10] == project.patterns[a09], "back to the temp save");
+            expectEquals (view.getReloadButton().getButtonText(), String ("Undo reload"));
+            click (view.getReloadButton());
+            expect (project.patterns[a10].trigs[31].on, "the edit is back");
+
+            auto log = readLog();
+            for (auto text : { "ui: copy A09 steps 1, 3", "ui: paste A09 steps 1, 3 at A09 steps 9, 11",
+                               "ui: undo paste A09 steps 1, 3 at A09 steps 9, 11", "ui: clear A09 step 9", "ui: clear A09 page 2",
+                               "ui: copy A09 page 1", "ui: paste A09 page 1 into A09 page 2", "ui: copy A09", "ui: paste A09 into A10",
+                               "ui: clear A10", "ui: undo clear A10", "ui: temp save A10", "ui: reload A10 from its temp save",
+                               "ui: undo reload A10 from its temp save" })
+                expect (log.contains (text), "the log has '" + String (text) + "'");
+
+            // A program change from a MIDI controller queues A09, which takes over when A10's pass ends
+            engine->receiveMidi (MidiMessage::programChange (1, a09));
+            expect (testutil::pumpUntil ([&] { return view.getEditedPattern() == a09; }, 1000, &overall), "A09 chosen");
+            expect (testutil::pumpUntil ([&] { return seq.patternPlayer().playingPattern.load() == a09; }, 6000, &overall),
+                    "A09 took over");
+            expect (testutil::pumpUntil ([&] { return readLog().contains ("midi: program change 8 queues A09"); }, 1000, &overall),
+                    "the program change is logged (by the engine's timer, up to 100 ms later)");
+
+            auto& programChange = view.getProgramChangeBox();
+            expectEquals (programChange.getText(), String ("PC: any"));
+            for (int i = 0; i < pattern::patternsPerBank; ++i)
+                expect (view.getPatternButton (i).getWidth() >= 28, "pattern button " + String (i + 1) + " is wide enough for its number");
+            for (auto* child : view.getTempoSlider().getChildren())
+                if (auto* box = dynamic_cast<Label*> (child))
+                    expectEquals (box->getText(), String ("Same"), "the pattern's tempo box shows Same");
+            programChange.setSelectedId (2 + 2, sendNotificationSync);
+            expectEquals (seq.programChangeChannel.load(), 2);
+            programChange.setSelectedId (StepSequencer::programChangeAnyChannel + 2, sendNotificationSync);
+            expect (readLog().contains ("ui: program change in on channel 2"), "the channel change is logged");
+
+            // A decimal tempo: type it, then + steps by one
+            auto& bpm = ui.getBpmSlider();
+            for (auto* child : bpm.getChildren())
+                if (auto* box = dynamic_cast<Label*> (child))
+                    box->setText ("92.5", sendNotificationSync); // typed, then Return
+            expectEquals (seq.bpm.load(), 92.5);
+            for (auto* child : bpm.getChildren())
+                if (auto* b = dynamic_cast<Button*> (child); b != nullptr && b->getButtonText() == "+")
+                    click (*b);
+            expectEquals (seq.bpm.load(), 93.5);
+            log = readLog();
+            expect (log.contains ("ui: tempo 92.5 BPM") && log.contains ("ui: tempo 93.5 BPM"), "both tempo changes logged");
+
+            const auto screenshot = testutil::outDir().getChildFile ("pattern-editing.png");
+            screenshot.deleteFile();
+            if (FileOutputStream out (screenshot); out.openedOk())
+                PNGImageFormat().writeImageToStream (ui.createComponentSnapshot (ui.getLocalBounds()), out);
+
+            // Back to where the next tests expect: the Simple sequencer at 120 BPM
+            bpm.setValue (120.0, sendNotificationSync);
+            click (view.getPatternButton (0));
+            ui.getModeButton().triggerClick();
+            testutil::pumpFor (300, &overall);
+            expect (seq.playing.load() && seq.mode.load() == (int) StepSequencer::Mode::simple, "back to the Simple sequencer, playing");
         }
 
         beginTest ("Bypass bypasses the effect and sound continues");

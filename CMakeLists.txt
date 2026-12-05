@@ -20,7 +20,8 @@ set(MINIHOST_CORE_SOURCES
     Source/PatternPlayer.cpp
     Source/PatternView.cpp
     Source/ComputerKeyboard.cpp
-    Source/LivePanel.cpp)
+    Source/LivePanel.cpp
+    Source/PatternEditor.cpp)
 
 set(MINIHOST_DEFINES
     JUCE_PLUGINHOST_VST3=1
@@ -88,6 +89,7 @@ if(MINIHOST_BUILD_TESTS)
         Tests/UnitTests.cpp
         Tests/PatternTests.cpp
         Tests/LiveTests.cpp
+        Tests/EditingTests.cpp
         Tests/IntegrationTests.cpp
         Tests/GuiE2ETests.cpp
         ${MINIHOST_CORE_SOURCES})

@@ -91,6 +91,10 @@ namespace pattern
     const std::vector<double>& lengthChoices();
     juce::String lengthName (double steps);
 
+    // Tempos have one decimal place: "120", "120.5", or "Same" for 0
+    // (a pattern that keeps the current tempo)
+    juce::String tempoName (double bpm);
+
     struct Pattern
     {
         std::array<Trig, maxSteps> trigs;

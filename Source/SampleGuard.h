@@ -16,6 +16,9 @@ public:
 
     std::atomic<juce::uint64> badSamples { 0 };
 
+    using juce::AudioProcessor::processBlock; // the double-precision version stays the base class's
+
+
     void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override
     {
         juce::uint64 bad = 0;

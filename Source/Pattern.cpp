@@ -64,6 +64,14 @@ namespace pattern
         return names[jlimit (0, numSpeeds - 1, speedIndex)];
     }
 
+    String tempoName (double bpm)
+    {
+        if (bpm <= 0.0)
+            return "Same";
+        const int tenths = roundToInt (bpm * 10.0);
+        return tenths % 10 == 0 ? String (tenths / 10) : String (tenths / 10) + "." + String (tenths % 10);
+    }
+
     const std::vector<double>& lengthChoices()
     {
         static const std::vector<double> choices { 0.125, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, infinite };
@@ -232,18 +240,12 @@ namespace pattern
                 into.add (what + " " + a + " -> " + b);
         };
         auto change = [] (int steps)     { return steps > 0 ? String (steps) : String ("Off"); };
-        auto tempo = [] (double bpm)
-        {
-            if (bpm <= 0.0)
-                return String ("Same");
-            return exactlyEqual (bpm, std::floor (bpm)) ? String ((int) bpm) : String (bpm, 1);
-        };
         auto rateName = [] (int index)   { return "1/" + String (retrigRates[jlimit (0, numRetrigRates - 1, index)]); };
 
         compare (changes, "steps", String (before.length), String (after.length));
         compare (changes, "speed", speedName (before.speedIndex), speedName (after.speedIndex));
         compare (changes, "change", change (before.changeLength), change (after.changeLength));
-        compare (changes, "tempo", tempo (before.bpm), tempo (after.bpm));
+        compare (changes, "tempo", tempoName (before.bpm), tempoName (after.bpm));
         compare (changes, "swing", String (before.swing) + "%", String (after.swing) + "%");
         compare (changes, "chance", String (before.chance) + "%", String (after.chance) + "%");
 

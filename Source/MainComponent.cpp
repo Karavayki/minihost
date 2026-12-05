@@ -36,11 +36,10 @@ MainComponent::MainComponent (HostEngine& e) : engine (e), patternView (e), keyb
     playButton.onClick = [this] { setPlaying (playButton.getToggleState()); };
     addAndMakeVisible (playButton);
 
-    bpmSlider.setSliderStyle (Slider::IncDecButtons);
     bpmSlider.setTextBoxStyle (Slider::TextBoxLeft, false, 46, 24);
-    bpmSlider.setRange (20.0, 300.0, 1.0);
+    bpmSlider.setTooltip ("Tempo. Type a value like 92.5 for decimals; - and + step by 1.");
     bpmSlider.onValueChange = [this] { engine.sequencer().bpm = bpmSlider.getValue(); };
-    bpmSlider.onDragEnd = [this] { mlog::info ("ui: tempo " + String (bpmSlider.getValue()) + " BPM"); };
+    bpmSlider.onDragEnd = [this] { mlog::info ("ui: tempo " + pattern::tempoName (bpmSlider.getValue()) + " BPM"); };
     addAndMakeVisible (bpmSlider);
     addAndMakeVisible (bpmLabel);
 
@@ -224,8 +223,21 @@ void MainComponent::setMode (StepSequencer::Mode mode)
 
 bool MainComponent::keyPressed (const KeyPress& key)
 {
+    // The Pattern sequencer's edit shortcuts
+    if (patternMode())
+    {
+        // KeyPress comparison ignores letter case, and the modifiers must match exactly
+        if (key == KeyPress ('c', ModifierKeys::commandModifier, 0)) { patternView.copySelection(); return true; }
+        if (key == KeyPress ('v', ModifierKeys::commandModifier, 0)) { patternView.pasteClip(); return true; }
+        if (key == KeyPress (KeyPress::deleteKey) || key == KeyPress (KeyPress::backspaceKey))
+        {
+            patternView.clearSelection();
+            return true;
+        }
+    }
+
     if (ComputerKeyboard::isNoteKey (key.getTextCharacter()) && ! key.getModifiers().isCommandDown()
-        && engine.sequencer().keysEnabled.load())
+        && ! key.getModifiers().isAltDown() && engine.sequencer().keysEnabled.load())
         return true; // keyStateChanged() plays it; don't let it reach anything else
 
     if (key != KeyPress::spaceKey)

@@ -472,6 +472,64 @@ public:
             }
         }
 
+        beginTest ("steps copied into another pattern, switched to by program change, play through a real synth");
+        {
+            HostEngine engine (offline (scanDir));
+            const auto synth = testutil::pickPlugin (engine.knownPlugins, true, testutil::preferredSynths());
+            expect (synth.has_value());
+            if (synth)
+            {
+                engine.loadPlugin (0, *synth);
+                expect (waitForLoads (engine));
+
+                // A01: eight notes; copy steps 1 and 3 to A02 starting at step 5
+                auto& project = engine.patternProject();
+                for (int step = 0; step < 16; step += 2)
+                {
+                    auto& t = project.patterns[0].trigs[(size_t) step];
+                    t.on = true;
+                    t.note = 48 + step;
+                }
+                auto& editor = engine.patternEditor();
+                editor.copy (project, { pattern::Scope::steps, 0, 0, { 0, 2 }, 0 });
+                const auto pasted = editor.paste (project, { pattern::Scope::steps, 1, 0, {}, 4 });
+                expectEquals (pasted, String ("paste A01 steps 1, 3 at A02 steps 5, 7"));
+                engine.patternsChanged();
+
+                auto& seq = engine.sequencer();
+                seq.mode = (int) StepSequencer::Mode::pattern;
+                seq.bpm = 120.0;
+                const auto notesBefore = seq.notesSent.load();
+                seq.playing = true;
+
+                // Six seconds: one pass of A01 (2 s), then two of A02, chosen by a program change half way through A01
+                constexpr int block = 512;
+                AudioBuffer<float> buffer (2, block);
+                float peak = 0.0f;
+                bool sent = false;
+                for (int64 at = 0; at < 6 * 48000; at += block)
+                {
+                    MidiBuffer in;
+                    if (! sent && at >= 48000)
+                    {
+                        in.addEvent (MidiMessage::programChange (1, 1), 0);
+                        sent = true;
+                    }
+                    buffer.clear();
+                    engine.renderOffline (buffer, in);
+                    peak = jmax (peak, buffer.getMagnitude (0, block));
+                }
+                engine.applyProgramChange();
+
+                const int notes = (int) (seq.notesSent.load() - notesBefore);
+                logMessage ("    " + String (notes) + " notes, peak " + String (Decibels::gainToDecibels (peak), 1) + " dB");
+                expectEquals (notes, 8 + 2 + 2, "A01's eight, then A02's two on each of its two passes");
+                expectEquals (seq.patternPlayer().playingPattern.load(), 1);
+                expect (peak > 0.001f, "audible");
+                expectEquals ((int) engine.meter.nonFiniteSamples.load(), 0);
+            }
+        }
+
         beginTest ("the saved chain comes back after a restart, and plays");
         {
             HostEngine engine (offline (scanDir));
