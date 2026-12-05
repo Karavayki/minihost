@@ -121,4 +121,9 @@ namespace pattern
     };
 
     juce::String patternName (int index); // "A01" .. "F16"
+
+    // What changed between two versions of a pattern, as "before -> after" phrases for
+    // the log, for example "swing 50% -> 66%" or "step 13: note G3 -> C4, velocity 100 -> 55"
+    juce::StringArray describeChanges (const Pattern& before, const Pattern& after);
+    juce::String describeChain (const std::vector<int>& chain); // "A01 A04 A01", or "empty"
 }

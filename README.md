@@ -5,7 +5,7 @@ simple 8-step sequencer or a more complex pattern sequencer, both inspired by po
 hardware sequencers. It hosts VST3 and LV2 plugins and is built with JUCE 8.
 
 ```
-step sequencer --MIDI--> synth -> FX 1 -> FX 2 -> FX 3 -> FX 4 -> FX 5 -> audio out
+sequencer      --MIDI--> synth -> FX 1 -> FX 2 -> FX 3 -> FX 4 -> FX 5 -> audio out
 MIDI keyboard  --MIDI--^
 ```
 
@@ -36,60 +36,76 @@ cmake --build build
 1. Click **Scan plugins**. The window stays usable while it runs, and the status bar shows
    progress. The first scan takes under a minute; later scans only test new plugins.
 2. Click the **Synth** row and choose a synth. Click an **FX** row to add an effect.
-3. Press **Play** or Space. Click a step number to turn the step on or off. Drag a knob
-   to change a step's note or velocity, or double-click its value and type, for example
-   `C3` or `60`.
+3. Press **Play** or Space. In the Simple sequencer, click a step number to turn the step
+   on or off, and drag a knob to change a step's note or velocity, or double-click its
+   value and type, for example `C3` or `60`. The Pattern sequencer is described below.
 4. **Edit** opens a plugin's own window, or a panel of sliders if it has none.
 5. **Audio setup** picks the output device. On a typical desktop PipeWire provides both
    ALSA and JACK. You can enable a MIDI keyboard there too.
 
-MiniHost saves the pattern, the plugins and their settings when you quit, and restores
-them when you start it again.
+When you quit, MiniHost saves both sequencers' notes, which sequencer is active, the
+selected pattern and chain, and the plugins with their settings. It restores them when
+you start it again.
 
 ### Pattern sequencer
 
 The button left of **Notes** switches between the **Simple sequencer** (the 8 knobs) and
-the **Pattern sequencer**. Both keep their notes when you switch. The Pattern sequencer
-plays one track on the synth and sends it notes, velocities, note lengths and clock,
-nothing else.
+the **Pattern sequencer**. Both keep their notes when you switch. If you switch while
+playing, the other sequencer starts from its first step. The Pattern sequencer plays one
+track on the synth and sends it notes, velocities, note lengths and clock, nothing else.
 
 - **Patterns:** 96 of them, in banks **A** to **F** with **1** to **16** in each. Choosing a
   pattern while playing queues it: it starts when the current pattern ends, or after
-  **Change** steps if set. **Add** builds a chain of up to 64 patterns that plays in turn
-  and loops; choosing a pattern by hand ends the chain.
-- **Pattern settings:** up to 64 **Steps** in pages of 16 (making a pattern longer copies
-  its pages), **Speed** from 1/8x to 2x, **Tempo** (a pattern can set its own),
-  **Swing** and **Chance**.
+  **Change** steps if set ("Off" means the pattern's length). The line at the right shows
+  the playing pattern, its pass, and the queued pattern.
+- **Chains:** turn **Build** on and click patterns in the order they should play (up to 64),
+  then turn it off. The chain plays in turn and loops, starting at the next change point if
+  MiniHost is already playing; the playing pattern is shown in brackets. Choosing a pattern
+  by hand ends the chain, and **Clear** empties it.
+- **Pattern settings:**
+  - up to 64 **Steps** in pages of 16; making a pattern longer copies its pages, and pages past its length can't be opened;
+  - **Speed** from 1/8x to 2x of the tempo;
+  - **Tempo**: the tempo the pattern sets when it starts ("Same" keeps the current one);
+  - **Swing**, from 50 to 80%;
+  - **Chance**, from 0 to 100%, for trigs without a condition.
 - **Steps:** click an empty step to add a trig, click a trig to select it, and click the
-  selected trig again to remove it. The selected step's settings sit below the grid:
-  - **Note** (C0 to C7), **Vel** and **Length**: 1/8 step to 128 steps, or infinite, which holds until the next note;
+  selected trig again to remove it. A new trig takes the note and velocity of the trig
+  selected before it. The playhead runs along the top of the grid, and the page being
+  played is marked. The selected step's settings sit below the grid:
+  - **Note** (C0 to C7), **Vel**, and **Length**: 1/8 step to 128 steps, or infinite, which holds until the next note;
   - **Nudge**, for micro-timing in 1/24ths of a step;
-  - **Condition**: Fill, Not fill, Previous, Not previous, First, Not first, a percentage
-    chance, or A:B, which plays on pass A of every B;
-  - **Retrig**, with rate, length and velocity fade.
+  - **Condition**:
+    - Fill or Not fill;
+    - Previous or Not previous, which follows the last condition on the track, not counting other Previous conditions;
+    - First or Not first, for the pattern's first pass;
+    - a percentage chance;
+    - A:B, which plays on pass A of every B.
+    A condition overrides **Chance**.
+  - **Retrig**, with rate (1/1 to 1/80, including triplet rates), length, and velocity fade.
 - **Fill** turns Fill mode on while held; **Latch** keeps it on.
-
-The Chromatic / C major-A minor switch applies to both sequencers. Steps whose sharp is
-replaced show their note in amber.
 
 ### Tempo sync
 
 Plugins get the tempo, 4/4 time, the position in beats and bars, and whether MiniHost is
 playing, so tempo-synced delays, LFOs and arpeggiators follow the BPM control. Beat 1 is
 where step 1 starts. The synth also receives MIDI Start, Stop and Clock (24 ticks per
-beat), timed to the sample like the notes.
+beat), timed to the sample like the notes. When a pattern sets its own tempo, the BPM
+control changes with it.
 
 ### Notes and scales
 
-Notes go from C0 to C5. MiniHost names notes with middle C (MIDI 60) as C3.
+The Simple sequencer's notes go from C0 to C5, the Pattern sequencer's from C0 to C7.
+MiniHost names notes with middle C (MIDI 60) as C3.
 
 The **Notes** button switches between **Chromatic** (all 12 notes) and
-**C major / A minor**, which share the seven white keys. In C major / A minor:
+**C major / A minor**, which share the seven white keys. It applies to both sequencers.
+In C major / A minor:
 
-- turning a note knob or typing a note only lands on white keys;
-- a step you set to a sharp keeps it, but plays the white key below. Its knob turns
-  amber and shows the note it plays, its tooltip names the note you set, and a line
-  next to the Notes button lists every step that plays a different note;
+- turning a note control or typing a note only lands on white keys;
+- a step you set to a sharp keeps it, but plays the white key below. It shows the note it
+  plays in amber: on the knob in the Simple sequencer, on the grid and in the Note box in
+  the Pattern sequencer. Its tooltip names the note you set, and a line next to the Notes
+  button lists the steps that play a different note;
 - switching back to Chromatic plays your sharps again.
 
 ## How MiniHost protects itself from broken plugins
@@ -101,10 +117,11 @@ installed plugins did. MiniHost keeps them from taking it down:
   crashes or doesn't answer within 30 seconds, only the helper is lost and the file is
   blacklisted. LV2 plugins are read from their metadata without loading their code.
 - **Test run.** Every new plugin is then run in a helper process before MiniHost offers
-  it, with one helper per CPU core working side by side: about a second of notes or a tone, twice, at different settings, with its saved
-  state written and read back. A plugin that crashes, hangs or outputs NaN is
-  **rejected**, along with the other plugins in the same file. **Plugin list** shows
-  what was rejected and why, and can have them tested again on the next scan.
+  it, with one helper per CPU core working side by side. Each plugin gets about a second
+  of notes or a tone, twice, at different settings, with its saved state written and read
+  back. A plugin that crashes, hangs or outputs NaN is **rejected**, along with the other
+  plugins in the same file. **Plugin list** shows what was rejected and why, and can have
+  them tested again on the next scan.
 - **While playing.** Each slot is followed by a guard that replaces NaN or infinite
   samples with silence, so one bad sample can't silence a delay or reverb further down
   the chain. If a plugin produces any, its row turns amber and the status bar names it.
@@ -118,11 +135,18 @@ Everything is logged to `~/.config/MiniHost/minihost.log`. When reporting a prob
 the end of that file. It records:
 
 - the audio devices found, and when the device starts, stops or reports an error;
-- every button you press and value you change;
+- every button you press and value you change. Edits on the pattern screen are logged as
+  before and after values once they settle, for example
+  `A01 step 13: note C3 -> G3, velocity 100 -> 55`, so a slider drag is one line;
+- each time the playing pattern changes, and any notes dropped because too many fell in
+  one audio block;
 - every plugin scanned and test-run, including the helper processes' own output;
-- how long each plugin took to load, its channels, and how the chain is connected;
-- a heartbeat every 2 seconds while playing: audio callbacks, output level, dropouts
-  (xruns), invalid samples, the current step and notes sent;
+- how long each plugin took to load, with a warning when it's over a second (the window
+  can't respond while a VST3 plugin loads), its channels, and how the chain is connected;
+- a heartbeat every 2 seconds while playing:
+  - audio callbacks, output level, dropouts (xruns) and invalid samples;
+  - the current step, notes sent, tempo and scale;
+  - which sequencer and pattern is playing;
 - `UI stall` when the window stops responding for 1.5 seconds, with what MiniHost was
   doing at the time;
 - `FATAL` with a stack trace if MiniHost crashes.
@@ -134,15 +158,15 @@ cd build
 ctest --output-on-failure --stop-on-failure
 ```
 
-The four suites take about seven minutes together. The GUI test opens a MiniHost window
-for two or three minutes. That window ignores your mouse and keyboard, so you can keep
-working.
+The four suites take about three and a half minutes together. The GUI test opens a
+MiniHost window for about a minute. That window ignores your mouse and keyboard, so you
+can keep working.
 
 | Suite | Checks |
 |---|---|
-| `unit` | Both sequencers' timing and MIDI clock are identical at every buffer size; the Pattern sequencer's nudge, swing, speed, lengths, retrigs, chance, every trig condition, Fill, queued patterns, chains and pattern tempo play as specified; plugins in the engine see the tempo and beat position, gate and tempo are exact, notes never stick, notes stay within C0 to C5 and in the scale, note names parse, the sample guard works, and sessions save and load |
-| `integration` | The scanner survives plugins built to crash and to hang (`Tests/fixtures`), the test run rejects LV2 plugins built to crash, hang and output NaN, every installed plugin that passes loads and plays without invalid output, a NaN plugin is contained in its slot, a synth with five effects plays, sessions restore, scan results are saved the moment a scan finishes, and parallel test runs give the same verdicts as one at a time |
-| `gui_e2e` | With a real window, audio device and plugins: scanning doesn't block the window, Play moves the playhead through all eight steps (checked on screen) and makes sound, steps, knobs, tempo, the scale switch and its amber markers, Bypass, Space, and plugin editors all work, and the UI never stalls |
+| `unit` | Both sequencers' timing and MIDI clock are identical at every buffer size; the Pattern sequencer's nudge, swing, speed, lengths, retrigs, chance, every trig condition, Fill, queued patterns, change length, chains (including one built while playing) and pattern tempo play as specified, and notes that don't fit in a block are counted; edits are described for the log as before and after; edits reach the audio thread through the lock-free hand-over; plugins in the engine see the tempo and beat position; gate and tempo are exact, notes never stick, notes stay within each sequencer's range and in the scale, note names parse, the sample guard works, and sessions save and load; this README lists every source file, command-line option and note range |
+| `integration` | The scanner survives plugins built to crash and to hang (`Tests/fixtures`), the test run rejects LV2 plugins built to crash, hang and output NaN, every installed plugin that passes loads and plays without invalid output, a NaN plugin is contained in its slot, a synth with five effects plays, the Pattern sequencer plays a real synth through a chain of patterns, sessions restore, scan results are saved the moment a scan finishes, and parallel test runs give the same verdicts as one at a time |
+| `gui_e2e` | With a real window, audio device and plugins: scanning doesn't block the window; Play moves the playhead through all eight steps (checked on screen) and makes sound; steps, knobs, tempo, the scale switch and its amber markers, Bypass, Space and plugin editors work; the Pattern sequencer's screen switches in, takes trigs from the grid, edits a step, queues a pattern while playing, and builds a chain that then plays, with each of these checked in the log; and the UI never stalls |
 | `app_smoke` | The `MiniHost` program itself starts, quits cleanly, restores its session, and plays a session with real plugins |
 
 To run one suite and see every check:
@@ -151,9 +175,11 @@ To run one suite and see every check:
 ./build/MiniHostTests_artefacts/Release/MiniHostTests --category unit
 ```
 
-Logs from test runs are in `build/test-output/<suite>/tests.log`. A test section that runs
-past 240 seconds, or a UI frozen for 30 seconds in the GUI test, stops the run with a
-`FATAL` line naming where it got stuck, instead of waiting for ctest's timeout.
+Logs from test runs are in `build/test-output/<suite>/tests.log`. The GUI test also saves
+screenshots of the window, in white-key mode and with the Pattern sequencer, to
+`build/test-output/gui/`. A test section that runs past 240 seconds, or a UI frozen for 30
+seconds in the GUI test, stops the run with a `FATAL` line naming where it got stuck,
+instead of waiting for ctest's timeout.
 
 ## Code
 
@@ -163,9 +189,10 @@ past 240 seconds, or a UI frozen for 30 seconds in the GUI test, stops the run w
 | `Source/Pattern.*` | The Pattern sequencer's data: trigs, patterns, chains, conditions, save and load |
 | `Source/PatternPlayer.*` | Plays patterns on the audio thread, timed to the sample |
 | `Source/PatternView.*` | The Pattern sequencer's screen |
-| `Source/NotePlayer.h`, `Source/SnapshotSlot.h` | The player interface, and the lock-free hand-over of edits to the audio thread |
+| `Source/NotePlayer.h` | The interface both sequencers implement |
+| `Source/SnapshotSlot.h` | Hands edits over to the audio thread without locks |
 | `Source/Transport.h` | The play head plugins read: tempo, time signature, beat position, play state |
-| `Source/Notes.h` | Note names, the C0 to C5 range and the two scales |
+| `Source/Notes.h` | Note names, the two note ranges (C0 to C5 and C0 to C7) and the two scales |
 | `Source/HostEngine.*` | Audio device, plugin chain, plugin loading, scanning, session, heartbeat log |
 | `Source/SampleGuard.h` | Replaces NaN and infinite samples after each plugin |
 | `Source/PluginScanner.*` | Helper-process VST3 scanning, LV2 metadata, the background scan |
@@ -176,6 +203,7 @@ past 240 seconds, or a UI frozen for 30 seconds in the GUI test, stops the run w
 | `Source/Log.*` | Logging, the crash handler and the UI stall watchdog |
 | `Source/Main.cpp` | Program entry, command-line options |
 | `Tests/` | Test suites, deliberately broken plugins, and the smoke test script |
+| `docs/v2-sequencer-plan.md` | The plan for the Pattern sequencer, and its phases still to do |
 
 Command-line options, mainly for testing: `--data-dir <dir>` keeps settings, session and log
 in another folder, `--autoplay` presses Play after 1.5 seconds, and `--quit-after <seconds>`

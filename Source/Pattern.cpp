@@ -1,4 +1,5 @@
 #include "Pattern.h"
+#include "Notes.h"
 
 using namespace juce;
 
@@ -220,6 +221,80 @@ namespace pattern
         for (auto& token : StringArray::fromTokens (xml.getStringAttribute ("chain"), " ", ""))
             if (const int index = token.getIntValue(); isPositiveAndBelow (index, numPatterns) && (int) chain.size() < maxChainLength)
                 chain.push_back (index);
+    }
+
+    StringArray describeChanges (const Pattern& before, const Pattern& after)
+    {
+        StringArray changes;
+        auto compare = [] (StringArray& into, const String& what, const String& a, const String& b)
+        {
+            if (a != b)
+                into.add (what + " " + a + " -> " + b);
+        };
+        auto change = [] (int steps)     { return steps > 0 ? String (steps) : String ("Off"); };
+        auto tempo = [] (double bpm)
+        {
+            if (bpm <= 0.0)
+                return String ("Same");
+            return exactlyEqual (bpm, std::floor (bpm)) ? String ((int) bpm) : String (bpm, 1);
+        };
+        auto rateName = [] (int index)   { return "1/" + String (retrigRates[jlimit (0, numRetrigRates - 1, index)]); };
+
+        compare (changes, "steps", String (before.length), String (after.length));
+        compare (changes, "speed", speedName (before.speedIndex), speedName (after.speedIndex));
+        compare (changes, "change", change (before.changeLength), change (after.changeLength));
+        compare (changes, "tempo", tempo (before.bpm), tempo (after.bpm));
+        compare (changes, "swing", String (before.swing) + "%", String (after.swing) + "%");
+        compare (changes, "chance", String (before.chance) + "%", String (after.chance) + "%");
+
+        StringArray stepChanges;
+        for (int step = 0; step < maxSteps; ++step)
+        {
+            const auto& a = before.trigs[(size_t) step];
+            const auto& b = after.trigs[(size_t) step];
+            const auto label = "step " + String (step + 1);
+
+            if (a.on != b.on)
+            {
+                stepChanges.add (b.on ? label + " added: " + notes::toName (b.note) + ", velocity " + String (b.velocity)
+                                      : label + " removed");
+                continue;
+            }
+
+            if (! b.on)
+                continue;
+
+            StringArray fields;
+            compare (fields, "note", notes::toName (a.note), notes::toName (b.note));
+            compare (fields, "velocity", String (a.velocity), String (b.velocity));
+            compare (fields, "length", lengthName (a.length), lengthName (b.length));
+            compare (fields, "nudge", String (a.nudge), String (b.nudge));
+            compare (fields, "condition", describe (a.condition), describe (b.condition));
+            compare (fields, "retrig", a.retrig.on ? "on" : "off", b.retrig.on ? "on" : "off");
+            compare (fields, "retrig rate", rateName (a.retrig.rateIndex), rateName (b.retrig.rateIndex));
+            compare (fields, "retrig length", lengthName (a.retrig.length), lengthName (b.retrig.length));
+            compare (fields, "retrig fade", String (a.retrig.fade), String (b.retrig.fade));
+
+            if (! fields.isEmpty())
+                stepChanges.add (label + ": " + fields.joinIntoString (", "));
+        }
+
+        // Lengthening a pattern copies whole pages; list a few changes and count the rest
+        constexpr int listed = 8;
+        for (int i = 0; i < jmin (listed, stepChanges.size()); ++i)
+            changes.add (stepChanges[i]);
+        if (stepChanges.size() > listed)
+            changes.add ("and " + String (stepChanges.size() - listed) + " more steps changed");
+
+        return changes;
+    }
+
+    String describeChain (const std::vector<int>& chain)
+    {
+        StringArray names;
+        for (int index : chain)
+            names.add (patternName (index));
+        return names.isEmpty() ? String ("empty") : names.joinIntoString (" ");
     }
 
     String patternName (int index)

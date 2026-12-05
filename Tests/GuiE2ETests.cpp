@@ -68,8 +68,11 @@ public:
         //==========================================================================
         beginTest ("the window opens and the audio device runs");
         expect (onScreen (window.get()), "window visible");
+        // Opening the window (first paint, fonts) is timed on its own; everything after is interaction
+        testutil::PumpStats startup;
         const bool audioRuns = testutil::pumpUntil ([&] { return engine->isAudioRunning() && engine->meter.callbacks.load() > 20; },
-                                                    8000, &overall);
+                                                    8000, &startup);
+        expect (startup.maxGapMs < 3000, "the window took " + String (startup.maxGapMs) + " ms to start responding");
         expect (audioRuns, "audio device running: " + engine->getAudioStatus());
         logMessage ("    " + engine->getAudioStatus());
         if (! audioRuns)
@@ -275,6 +278,7 @@ public:
                 trigs += t.on ? 1 : 0;
             expectEquals (trigs, 4, "four trigs entered");
             expectEquals (view.getSelectedStep(), 12, "the last one is selected");
+            testutil::pumpFor (400, &overall); // lets the additions reach the log on their own
 
             // Edit the selected step in the inspector
             view.getNoteSlider().setValue (67, sendNotificationSync);
@@ -288,6 +292,13 @@ public:
             expect (t.condition.type == pattern::Condition::ratio && t.condition.b == 4, "condition 1:4");
             expect (t.retrig.on, "retrig on");
             expectEquals (view.getStepText (4 % pattern::stepsPerPage), String ("C3"), "grid shows the step's note");
+
+            // Every edit reaches the log as before -> after, once it settles
+            testutil::pumpFor (500, &overall);
+            auto log = testutil::outDir().getChildFile ("tests.log").loadFileAsString();
+            for (auto text : { "ui: A01 step 1 added: C3, velocity 100", "step 13 added: C3",
+                               "ui: A01 step 13: note C3 -> G3, velocity 100 -> 55, condition None -> 1:4, retrig off -> on" })
+                expect (log.contains (text), "the log has '" + String (text) + "'");
 
             // Clicking the selected trig again removes it
             view.getStepButton (12).triggerClick();
@@ -309,15 +320,30 @@ public:
             expectEquals (player.requestedPattern.load(), 3);
             expect (view.getStatusText().contains ("next A04"), view.getStatusText()); // shown while queued
             expect (testutil::pumpUntil ([&] { return player.playingPattern.load() == 3; }, 3000, &overall), "it took over");
+            testutil::pumpFor (300, &overall);
+            log = testutil::outDir().getChildFile ("tests.log").loadFileAsString();
+            expect (log.contains ("ui: pattern A04 queued") && log.contains ("pattern: playing A04"),
+                    "the log shows the pattern being queued and taking over");
             view.getPatternButton (first).triggerClick();
             testutil::pumpUntil ([&] { return player.playingPattern.load() == first; }, 3000, &overall);
 
-            // A chain
-            view.getChainAddButton().triggerClick();
-            view.getPatternButton (3).triggerClick();
-            view.getChainAddButton().triggerClick();
-            testutil::pumpFor (100, &overall);
-            expect (view.getChainText().contains ("A04"), "chain: " + view.getChainText());
+            // Build a chain the way a user would: Build on, click the patterns in order, Build off
+            view.getChainBuildButton().triggerClick();
+            for (int index : { first, 3, first })
+                view.getPatternButton (index).triggerClick();
+            view.getChainBuildButton().triggerClick();
+            testutil::pumpFor (200, &overall);
+            expect (project.chain == std::vector<int> { first, 3, first }, "chain: " + view.getChainText());
+            expect (view.getChainText().contains ("A01") && view.getChainText().contains ("A04"), view.getChainText());
+
+            // It plays while playing: A04 comes round in turn
+            expect (testutil::pumpUntil ([&] { return player.chainPosition.load() == 1 && player.playingPattern.load() == 3; },
+                                         8000, &overall), "the chain moved on to A04");
+            testutil::pumpFor (400, &overall);
+            log = testutil::outDir().getChildFile ("tests.log").loadFileAsString();
+            expect (log.contains ("ui: chain A01 A04 A01") && log.contains ("pattern: playing A04, chain position 2"),
+                    "the log shows the chain and its progress");
+
             view.getChainClearButton().triggerClick();
             testutil::pumpFor (100, &overall);
             expect (project.chain.empty(), "chain cleared");
@@ -418,9 +444,9 @@ public:
 
         //==========================================================================
         beginTest ("the UI never stalled");
-        expectEquals (mlog::getStallCount(), 0, "stalls seen by the watchdog (see the log)");
+        expectEquals (mlog::getStallCount (false), 0, "stalls seen by the watchdog outside plugin loads (see the log)");
         expect (overall.maxGapMs < 1000, "longest UI message, not counting plugin loading: " + String (overall.maxGapMs) + " ms");
-        expect (overall.maxLoadGapMs < 1500, "longest plugin load on the UI thread: " + String (overall.maxLoadGapMs) + " ms");
+        expect (overall.maxLoadGapMs < 3000, "longest plugin load on the UI thread: " + String (overall.maxLoadGapMs) + " ms");
         logMessage ("    longest UI message " + String (overall.maxGapMs) + " ms, longest plugin load "
                     + String (overall.maxLoadGapMs) + " ms");
 

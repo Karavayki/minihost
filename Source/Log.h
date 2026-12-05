@@ -27,7 +27,9 @@ namespace mlog
     // the watchdog logs a UI stall, and logs again when the UI recovers.
     void messageThreadTick();
 
-    int getStallCount();
+    // Stalls seen by the watchdog. VST3 plugins must load on the UI thread, so a slow
+    // plugin can stall it; those stalls are counted apart from the rest.
+    int getStallCount (bool includePluginLoads = true);
     void resetStallCount();
 
     // For tests: exit the process if the UI stays frozen this long, rather

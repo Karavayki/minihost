@@ -104,9 +104,10 @@ int PatternPlayer::nextPattern (bool advanceChain)
         return requested;
     }
 
-    if (playing != nullptr && chainPosition >= 0 && ! playing->chain.empty())
+    if (playing != nullptr && ! playing->chain.empty())
     {
-        const int position = (chainPosition.load() + 1) % (int) playing->chain.size();
+        // A chain made while playing starts with its first pattern
+        const int position = chainPosition.load() >= 0 ? (chainPosition.load() + 1) % (int) playing->chain.size() : 0;
         if (advanceChain)
             chainPosition = position;
         return playing->chain[(size_t) position];
@@ -120,6 +121,9 @@ void PatternPlayer::render (MidiBuffer& midi, int numSamples, int channel)
     playing = project.acquire();
     if (playing == nullptr || ! started)
         return;
+
+    if (playing->chain.empty())
+        chainPosition = -1; // so a chain built later starts from its first pattern
 
     const int64 blockStart = now, blockEnd = now + numSamples;
 
@@ -137,7 +141,7 @@ void PatternPlayer::render (MidiBuffer& midi, int numSamples, int channel)
 
         // The pattern hands over at its next change point, if something else is due
         int64 boundary = never;
-        if (nextPattern (false) != active || (chainPosition >= 0 && ! playing->chain.empty()))
+        if (nextPattern (false) != active || ! playing->chain.empty())
         {
             const double change = p.changeSteps();
             const double stepsNow = stepsAt (from - activatedAt);
@@ -200,8 +204,14 @@ void PatternPlayer::collectEvents (const Pattern& p, int64 from, int64 to, int64
                 if (pass == 0 && sample < activatedAt)
                     sample = activatedAt; // a first step nudged early plays at the start
 
-                if (sample < from || sample >= to || numEvents == (int) events.size())
+                if (sample < from || sample >= to)
                     continue;
+
+                if (numEvents == (int) events.size())
+                {
+                    droppedEvents.fetch_add (1, std::memory_order_relaxed); // logged by the engine
+                    continue;
+                }
 
                 const int velocity = t.retrig.on ? (int) retrigVelocity (t.velocity, t.retrig.fade, hit * interval / span)
                                                  : t.velocity;

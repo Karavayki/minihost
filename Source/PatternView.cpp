@@ -13,12 +13,6 @@ namespace
     const Colour attention       { 0xffffc857 };
     const Colour playingColour   { 0xff3aa35c };
     const Colour hasDataColour   { 0xff55606e };
-
-    void setUpBox (ComboBox& box, const StringArray& items)
-    {
-        for (int i = 0; i < items.size(); ++i)
-            box.addItem (items[i], i + 1);
-    }
 }
 
 // A step on the grid: its note, a velocity bar, and marks for selection and the playhead
@@ -64,16 +58,60 @@ public:
 //==============================================================================
 PatternView::PatternView (HostEngine& e) : engine (e)
 {
-    auto& player = engine.sequencer().patternPlayer();
-    bank = player.requestedPattern.load() / patternsPerBank;
+    bank = engine.sequencer().patternPlayer().requestedPattern.load() / patternsPerBank;
 
+    setUpPatternBar();
+    setUpPatternSettings();
+    setUpGrid();
+    setUpInspector();
+
+    refresh();
+    rememberLoggedState();
+    startTimerHz (30);
+}
+
+void PatternView::edit (const std::function<void()>& change)
+{
+    if (updating)
+        return; // the control is being filled in from the data, not edited
+
+    change();
+    changed();
+}
+
+void PatternView::addSlider (Slider& s, Slider::SliderStyle style, double lowest, double highest, int textBoxWidth)
+{
+    s.setSliderStyle (style);
+    s.setTextBoxStyle (style == Slider::IncDecButtons ? Slider::TextBoxLeft : Slider::TextBoxRight, false, textBoxWidth, 22);
+    s.setRange (lowest, highest, 1.0);
+    addAndMakeVisible (s);
+}
+
+void PatternView::addBox (ComboBox& box, const StringArray& items, const String& tooltip)
+{
+    for (int i = 0; i < items.size(); ++i)
+        box.addItem (items[i], i + 1);
+    box.setTooltip (tooltip);
+    addAndMakeVisible (box);
+}
+
+// Banks, patterns, the chain and the play status
+void PatternView::setUpPatternBar()
+{
     addAndMakeVisible (patternLabel);
+
     for (int i = 0; i < numBanks; ++i)
     {
-        auto* b = bankButtons.add (new TextButton (String::charToString ((juce_wchar) ('A' + i))));
+        const auto name = String::charToString ((juce_wchar) ('A' + i));
+        auto* b = bankButtons.add (new TextButton (name));
         b->setRadioGroupId (1001);
         b->setClickingTogglesState (true);
-        b->onClick = [this, i] { bank = i; refreshPatternControls(); };
+        b->onClick = [this, i, name]
+        {
+            bank = i;
+            mlog::info ("ui: bank " + name);
+            refreshPatternControls();
+        };
         addAndMakeVisible (b);
     }
 
@@ -84,107 +122,113 @@ PatternView::PatternView (HostEngine& e) : engine (e)
         addAndMakeVisible (b);
     }
 
+    // While Build is on, each pattern clicked joins the chain
+    chainBuild.setClickingTogglesState (true);
+    chainBuild.setColour (TextButton::buttonOnColourId, attention.darker (0.4f));
+    chainBuild.setTooltip ("Build a new chain: while this is on, each pattern you click is added to its end");
+    chainBuild.onClick = [this]
+    {
+        if (chainBuild.getToggleState())
+            engine.patternProject().chain.clear();
+        mlog::info (chainBuild.getToggleState() ? "ui: building a chain" : "ui: chain built");
+        changed();
+    };
+
+    chainClear.onClick = [this]
+    {
+        chainBuild.setToggleState (false, dontSendNotification);
+        engine.patternProject().chain.clear();
+        changed();
+    };
+
+    chainLabel.setMinimumHorizontalScale (0.6f);
+    statusLabel.setJustificationType (Justification::centredRight);
+    statusLabel.setFont (FontOptions (13.0f));
+    statusLabel.setMinimumHorizontalScale (0.8f);
+    statusLabel.setColour (Label::textColourId, Colour (0xffb8bec6));
+
+    for (Component* c : std::initializer_list<Component*> { &chainTitle, &chainBuild, &chainClear, &chainLabel, &statusLabel })
+        addAndMakeVisible (c);
+}
+
+// Pages, length, speed, change length, tempo, swing, chance and Fill
+void PatternView::setUpPatternSettings()
+{
     for (int i = 0; i < maxSteps / stepsPerPage; ++i)
     {
         auto* b = pageButtons.add (new TextButton (String (i + 1)));
         b->setRadioGroupId (1002);
         b->setClickingTogglesState (true);
         b->setTooltip ("Show steps " + String (i * stepsPerPage + 1) + " to " + String ((i + 1) * stepsPerPage));
-        b->onClick = [this, i] { page = i; refreshSteps(); };
+        b->onClick = [this, i]
+        {
+            page = i;
+            mlog::info ("ui: page " + String (i + 1));
+            refreshSteps();
+        };
         addAndMakeVisible (b);
     }
 
-    auto setUpSlider = [this] (Slider& s, Slider::SliderStyle style, double lo, double hi, double step)
-    {
-        s.setSliderStyle (style);
-        s.setTextBoxStyle (style == Slider::IncDecButtons ? Slider::TextBoxLeft : Slider::TextBoxRight, false, 44, 22);
-        s.setRange (lo, hi, step);
-        addAndMakeVisible (s);
-    };
+    addSlider (patternLength, Slider::IncDecButtons, 1, maxSteps);
+    patternLength.onValueChange = [this] { edit ([this] { edited().setLength ((int) patternLength.getValue()); }); };
 
-    setUpSlider (patternLength, Slider::IncDecButtons, 1, maxSteps, 1);
-    patternLength.onValueChange = [this] { if (! updating) { edited().setLength ((int) patternLength.getValue()); changed(); } };
+    addBox (speedBox, { "1/8x", "1/4x", "1/2x", "3/4x", "1x", "3/2x", "2x" }, "Playback speed relative to the tempo");
+    speedBox.onChange = [this] { edit ([this] { edited().speedIndex = speedBox.getSelectedId() - 1; }); };
 
-    setUpBox (speedBox, { "1/8x", "1/4x", "1/2x", "3/4x", "1x", "3/2x", "2x" });
-    speedBox.setTooltip ("Playback speed relative to the tempo");
-    speedBox.onChange = [this] { if (! updating) { edited().speedIndex = speedBox.getSelectedId() - 1; changed(); } };
-    addAndMakeVisible (speedBox);
-
-    setUpSlider (changeSlider, Slider::IncDecButtons, 0, 1024, 1);
+    addSlider (changeSlider, Slider::IncDecButtons, 0, 1024, 38);
     changeSlider.textFromValueFunction = [] (double v) { return v <= 0 ? String ("Off") : String ((int) v); };
     changeSlider.setTooltip ("Steps played before a queued pattern takes over. Off: the pattern's length.");
-    changeSlider.onValueChange = [this] { if (! updating) { edited().changeLength = (int) changeSlider.getValue(); changed(); } };
+    changeSlider.onValueChange = [this] { edit ([this] { edited().changeLength = (int) changeSlider.getValue(); }); };
 
-    setUpSlider (tempoSlider, Slider::IncDecButtons, 0, 300, 1);
+    addSlider (tempoSlider, Slider::IncDecButtons, 0, 300, 38);
     tempoSlider.textFromValueFunction = [] (double v) { return v <= 0 ? String ("Same") : String ((int) v); };
     tempoSlider.setTooltip ("The tempo this pattern sets when it starts. Same: keep the current tempo.");
-    tempoSlider.onValueChange = [this] { if (! updating) { edited().bpm = tempoSlider.getValue(); changed(); } };
-
-    setUpSlider (swingSlider, Slider::LinearHorizontal, 50, 80, 1);
-    swingSlider.setTextValueSuffix ("%");
-    swingSlider.onValueChange = [this] { if (! updating) { edited().swing = (int) swingSlider.getValue(); changed(); } };
-
-    setUpSlider (chanceSlider, Slider::LinearHorizontal, 0, 100, 1);
-    chanceSlider.setTextValueSuffix ("%");
-    chanceSlider.setTooltip ("Chance that a trig without a condition plays");
-    chanceSlider.onValueChange = [this] { if (! updating) { edited().chance = (int) chanceSlider.getValue(); changed(); } };
+    tempoSlider.onValueChange = [this] { edit ([this] { edited().bpm = tempoSlider.getValue(); }); };
 
     for (auto* s : { &changeSlider, &tempoSlider })
-    {
-        s->setTextBoxStyle (Slider::TextBoxLeft, false, 38, 22);
-        s->updateText();
-    }
+        s->updateText(); // their text formats were set after their first value
 
-    for (auto* l : { &lengthLabel, &speedLabel, &changeLabel, &swingLabel, &chanceLabel, &tempoLabel, &chainTitle })
+    addSlider (swingSlider, Slider::LinearHorizontal, 50, 80);
+    swingSlider.setTextValueSuffix ("%");
+    swingSlider.onValueChange = [this] { edit ([this] { edited().swing = (int) swingSlider.getValue(); }); };
+
+    addSlider (chanceSlider, Slider::LinearHorizontal, 0, 100);
+    chanceSlider.setTextValueSuffix ("%");
+    chanceSlider.setTooltip ("Chance that a trig without a condition plays");
+    chanceSlider.onValueChange = [this] { edit ([this] { edited().chance = (int) chanceSlider.getValue(); }); };
+
+    for (auto* l : { &lengthLabel, &speedLabel, &changeLabel, &swingLabel, &chanceLabel, &tempoLabel })
         addAndMakeVisible (*l);
 
-    auto updateFill = [this]
-    {
-        engine.sequencer().patternPlayer().fill = fillButton.isDown() || fillLatch.getToggleState();
-    };
     fillButton.setTooltip ("Fill mode while held");
-    fillButton.onStateChange = updateFill;
+    fillButton.onStateChange = [this] { updateFill(); };
     fillLatch.setClickingTogglesState (true);
     fillLatch.setColour (TextButton::buttonOnColourId, attention.darker (0.4f));
     fillLatch.setTooltip ("Keep Fill mode on");
-    fillLatch.onClick = updateFill;
+    fillLatch.onClick = [this] { updateFill(); };
     addAndMakeVisible (fillButton);
     addAndMakeVisible (fillLatch);
+}
 
-    chainAdd.setTooltip ("Add the selected pattern to the end of the chain");
-    chainAdd.onClick = [this]
-    {
-        auto& chain = engine.patternProject().chain;
-        if ((int) chain.size() < maxChainLength)
-            chain.push_back (getEditedPattern());
-        changed();
-    };
-    chainClear.onClick = [this] { engine.patternProject().chain.clear(); changed(); };
-    addAndMakeVisible (chainAdd);
-    addAndMakeVisible (chainClear);
-    chainLabel.setMinimumHorizontalScale (0.6f);
-    addAndMakeVisible (chainLabel);
-    statusLabel.setJustificationType (Justification::centredRight);
-    statusLabel.setFont (FontOptions (13.0f));
-    statusLabel.setMinimumHorizontalScale (0.8f);
-    statusLabel.setColour (Label::textColourId, Colour (0xffb8bec6));
-    addAndMakeVisible (statusLabel);
-
+void PatternView::setUpGrid()
+{
     for (int i = 0; i < stepsPerPage; ++i)
     {
         auto* b = stepButtons.add (new StepButton());
         b->onClick = [this, i] { clickStep (i); };
         addAndMakeVisible (b);
     }
+}
 
-    // Inspector
+// The selected step's note, velocity, length, nudge, condition and retrig
+void PatternView::setUpInspector()
+{
     stepLabel.setFont (FontOptions (14.0f, Font::bold));
     addAndMakeVisible (stepLabel);
     for (auto* l : { &noteLabel, &velocityLabel, &trigLengthLabel, &nudgeLabel, &conditionLabel, &retrigLabel, &fadeLabel })
         addAndMakeVisible (*l);
 
-    setUpSlider (noteSlider, Slider::IncDecButtons, notes::patternRange.lowest, notes::patternRange.highest, 1);
-    noteSlider.setTextBoxStyle (Slider::TextBoxLeft, false, 48, 22);
+    addSlider (noteSlider, Slider::IncDecButtons, notes::patternRange.lowest, notes::patternRange.highest, 48);
     noteSlider.getScale = [this] { return notes::scaleFromInt (engine.sequencer().scale.load()); };
     noteSlider.textFromValueFunction = [] (double v) { return notes::toName ((int) v); };
     noteSlider.valueFromTextFunction = [this] (const String& typed)
@@ -192,78 +236,71 @@ PatternView::PatternView (HostEngine& e) : engine (e)
         const int note = notes::fromName (typed);
         return note < 0 ? noteSlider.getValue() : (double) notes::snap (note, noteSlider.getScale(), 0, notes::patternRange);
     };
-    noteSlider.onValueChange = [this] { if (! updating) { selectedTrig().note = (int) noteSlider.getValue(); changed(); } };
+    noteSlider.onValueChange = [this] { edit ([this] { selectedTrig().note = (int) noteSlider.getValue(); }); };
 
-    setUpSlider (velocitySlider, Slider::LinearBar, 1, 127, 1);
-    velocitySlider.onValueChange = [this] { if (! updating) { selectedTrig().velocity = (int) velocitySlider.getValue(); changed(); } };
+    addSlider (velocitySlider, Slider::LinearBar, 1, 127);
+    velocitySlider.onValueChange = [this] { edit ([this] { selectedTrig().velocity = (int) velocitySlider.getValue(); }); };
 
     StringArray lengths;
-    for (double l : lengthChoices())
-        lengths.add (lengthName (l));
-    setUpBox (trigLength, lengths);
-    trigLength.onChange = [this] { if (! updating) { selectedTrig().length = lengthChoices()[(size_t) trigLength.getSelectedId() - 1]; changed(); } };
-    addAndMakeVisible (trigLength);
+    for (double length : lengthChoices())
+        lengths.add (lengthName (length));
 
-    setUpSlider (nudgeSlider, Slider::LinearBar, -maxNudge, maxNudge, 1);
+    addBox (trigLength, lengths, "How long the note is held. Infinite: until the next note.");
+    trigLength.onChange = [this] { edit ([this] { selectedTrig().length = lengthChoices()[(size_t) trigLength.getSelectedId() - 1]; }); };
+
+    addSlider (nudgeSlider, Slider::LinearBar, -maxNudge, maxNudge);
     nudgeSlider.setTooltip ("Micro-timing: play early (negative) or late, in 1/24ths of a step");
-    nudgeSlider.onValueChange = [this] { if (! updating) { selectedTrig().nudge = (int) nudgeSlider.getValue(); changed(); } };
+    nudgeSlider.onValueChange = [this] { edit ([this] { selectedTrig().nudge = (int) nudgeSlider.getValue(); }); };
 
-    setUpBox (conditionBox, { "None", "Fill", "Not fill", "Previous", "Not previous", "First", "Not first", "Chance %", "A:B" });
-    conditionBox.setTooltip ("When the trig plays. Previous: if the last condition on this track was true. "
-                             "A:B: on pass A of every B.");
-    conditionBox.onChange = [this] { if (! updating) { selectedTrig().condition.type = (Condition) (conditionBox.getSelectedId() - 1); changed(); } };
-    addAndMakeVisible (conditionBox);
+    addBox (conditionBox, { "None", "Fill", "Not fill", "Previous", "Not previous", "First", "Not first", "Chance %", "A:B" },
+            "When the trig plays. Previous: if the last condition on this track was true. A:B: on pass A of every B.");
+    conditionBox.onChange = [this] { edit ([this] { selectedTrig().condition.type = (Condition) (conditionBox.getSelectedId() - 1); }); };
 
-    setUpSlider (conditionValue, Slider::IncDecButtons, 1, 99, 1);
+    addSlider (conditionValue, Slider::IncDecButtons, 1, 99, 34);
     conditionValue.onValueChange = [this]
     {
-        if (updating)
-            return;
-        auto& c = selectedTrig().condition;
-        if (c.type == Condition::percent)
-            c.percent = (int) conditionValue.getValue();
-        else
-            c.a = jlimit (1, c.b, (int) conditionValue.getValue());
-        changed();
-    };
-    conditionValue.setTextBoxStyle (Slider::TextBoxLeft, false, 34, 22);
-    setUpSlider (conditionB, Slider::IncDecButtons, 1, 8, 1);
-    conditionB.setTextBoxStyle (Slider::TextBoxLeft, false, 26, 22);
-    conditionB.onValueChange = [this]
-    {
-        if (updating)
-            return;
-        auto& c = selectedTrig().condition;
-        c.b = (int) conditionB.getValue();
-        c.a = jmin (c.a, c.b);
-        changed();
+        edit ([this]
+        {
+            auto& c = selectedTrig().condition;
+            if (c.type == Condition::percent)
+                c.percent = (int) conditionValue.getValue();
+            else
+                c.a = jlimit (1, c.b, (int) conditionValue.getValue());
+        });
     };
 
-    retrigOn.onClick = [this] { if (! updating) { selectedTrig().retrig.on = retrigOn.getToggleState(); changed(); } };
+    addSlider (conditionB, Slider::IncDecButtons, 1, 8, 26);
+    conditionB.onValueChange = [this]
+    {
+        edit ([this]
+        {
+            auto& c = selectedTrig().condition;
+            c.b = (int) conditionB.getValue();
+            c.a = jmin (c.a, c.b);
+        });
+    };
+
+    retrigOn.onClick = [this] { edit ([this] { selectedTrig().retrig.on = retrigOn.getToggleState(); }); };
     addAndMakeVisible (retrigOn);
 
     StringArray rates;
-    for (int r : retrigRates)
-        rates.add ("1/" + String (r));
-    setUpBox (retrigRate, rates);
-    retrigRate.setTooltip ("Retrig rate: 1/16 is once per step, 1/32 twice, 1/12 and 1/24 are triplets");
-    retrigRate.onChange = [this] { if (! updating) { selectedTrig().retrig.rateIndex = retrigRate.getSelectedId() - 1; changed(); } };
-    addAndMakeVisible (retrigRate);
+    for (int rate : retrigRates)
+        rates.add ("1/" + String (rate));
+    addBox (retrigRate, rates, "Retrig rate: 1/16 is once per step, 1/32 twice, 1/12 and 1/24 are triplets");
+    retrigRate.onChange = [this] { edit ([this] { selectedTrig().retrig.rateIndex = retrigRate.getSelectedId() - 1; }); };
 
-    setUpBox (retrigLength, lengths);
-    retrigLength.setTooltip ("How long the retrigs continue. Infinite: until the next trig.");
-    retrigLength.onChange = [this] { if (! updating) { selectedTrig().retrig.length = lengthChoices()[(size_t) retrigLength.getSelectedId() - 1]; changed(); } };
-    addAndMakeVisible (retrigLength);
+    addBox (retrigLength, lengths, "How long the retrigs continue. Infinite: until the next trig.");
+    retrigLength.onChange = [this] { edit ([this] { selectedTrig().retrig.length = lengthChoices()[(size_t) retrigLength.getSelectedId() - 1]; }); };
 
-    setUpSlider (fadeSlider, Slider::LinearBar, -128, 127, 1);
+    addSlider (fadeSlider, Slider::LinearBar, -128, 127);
     fadeSlider.setTooltip ("Retrig velocity: negative fades out, positive fades in");
-    fadeSlider.onValueChange = [this] { if (! updating) { selectedTrig().retrig.fade = (int) fadeSlider.getValue(); changed(); } };
-
-    refresh();
-    startTimerHz (30);
+    fadeSlider.onValueChange = [this] { edit ([this] { selectedTrig().retrig.fade = (int) fadeSlider.getValue(); }); };
 }
 
-PatternView::~PatternView() = default;
+PatternView::~PatternView()
+{
+    flushEditLog();
+}
 
 juce::Button& PatternView::getStepButton (int i)     { return *stepButtons[i]; }
 String PatternView::getStepText (int i) const        { return stepButtons[i]->getButtonText(); }
@@ -276,19 +313,68 @@ Pattern& PatternView::edited()
 
 void PatternView::changed()
 {
+    editPending = true;
+    lastEditTime = Time::getMillisecondCounter();
     engine.patternsChanged();
     refresh();
 }
 
 void PatternView::refresh()
 {
+    if (! editPending)
+        rememberLoggedState(); // the data changed without an edit here (a session load, for example)
+
     refreshPatternControls();
     refreshSteps();
     refreshInspector();
 }
 
+void PatternView::rememberLoggedState()
+{
+    loggedIndex = getEditedPattern();
+    loggedPattern = engine.patternProject().patterns[(size_t) loggedIndex];
+    loggedChain = engine.patternProject().chain;
+}
+
+void PatternView::flushEditLog()
+{
+    if (! editPending)
+        return;
+
+    editPending = false;
+    const auto& project = engine.patternProject();
+    if (const auto changes = describeChanges (loggedPattern, project.patterns[(size_t) loggedIndex]); ! changes.isEmpty())
+        mlog::info ("ui: " + patternName (loggedIndex) + " " + changes.joinIntoString ("; "));
+    if (project.chain != loggedChain)
+        mlog::info ("ui: chain " + describeChain (project.chain));
+
+    rememberLoggedState();
+}
+
+void PatternView::updateFill()
+{
+    const bool on = fillButton.isDown() || fillLatch.getToggleState();
+    engine.sequencer().patternPlayer().fill = on;
+
+    if (on != loggedFill)
+    {
+        loggedFill = on;
+        mlog::info (String ("ui: fill ") + (on ? "on" : "off") + (fillLatch.getToggleState() ? " (latched)" : ""));
+    }
+}
+
 void PatternView::choosePattern (int index)
 {
+    if (chainBuild.getToggleState())
+    {
+        auto& chain = engine.patternProject().chain;
+        if ((int) chain.size() < maxChainLength)
+            chain.push_back (index);
+        changed();
+        return;
+    }
+
+    flushEditLog(); // edits so far belong to the pattern being left
     auto& player = engine.sequencer().patternPlayer();
     player.requestedPattern = index;
     mlog::info ("ui: pattern " + patternName (index) + (engine.sequencer().playing.load() ? " queued" : " selected"));
@@ -298,9 +384,11 @@ void PatternView::choosePattern (int index)
     {
         engine.patternProject().chain.clear();
         engine.patternsChanged();
+        mlog::info ("ui: chain ended by choosing a pattern");
     }
 
     selectedStep = jmin (selectedStep, edited().length - 1);
+    rememberLoggedState();
     refresh();
 }
 
@@ -314,7 +402,7 @@ void PatternView::clickStep (int indexOnPage)
     if (! trig.on)
     {
         // A new trig takes the note and velocity of the step selected before
-        const auto& previous = selectedTrig();
+        const auto previous = selectedTrig();
         trig = Trig();
         trig.on = true;
         if (previous.on)
@@ -331,6 +419,7 @@ void PatternView::clickStep (int indexOnPage)
     else
     {
         selectedStep = step;
+        mlog::info ("ui: " + patternName (getEditedPattern()) + " step " + String (step + 1) + " selected");
     }
 
     changed();
@@ -384,7 +473,9 @@ void PatternView::refreshPatternControls()
     chainClear.setEnabled (! project.chain.empty());
 
     String status = patternName (requested);
-    if (isPlaying)
+    if (chainBuild.getToggleState())
+        status = "Click patterns to add them";
+    else if (isPlaying)
     {
         status = patternName (playingIndex) + ", pass " + String (player.currentPass.load());
         if (requested != playingIndex)
@@ -498,6 +589,9 @@ String PatternView::getScaleNotice() const
 
 void PatternView::timerCallback()
 {
+    if (editPending && Time::getMillisecondCounter() - lastEditTime > 300)
+        flushEditLog();
+
     const auto& player = engine.sequencer().patternPlayer();
     const int requested = player.requestedPattern.load();
     const int playingIndex = player.playingPattern.load();
@@ -506,6 +600,7 @@ void PatternView::timerCallback()
     if (requested != shownRequested)
     {
         // The chain moved on, or a session was loaded: show the new pattern
+        flushEditLog();
         shownRequested = requested;
         bank = requested / patternsPerBank;
         refresh();
@@ -606,7 +701,7 @@ void PatternView::resized()
     place (row, chainTitle, 44);
     chainClear.setBounds (row.removeFromRight (50));
     row.removeFromRight (4);
-    chainAdd.setBounds (row.removeFromRight (44));
+    chainBuild.setBounds (row.removeFromRight (50));
     row.removeFromRight (4);
     chainLabel.setBounds (row);
 }

@@ -34,6 +34,7 @@ public:
     std::atomic<int> currentStep { -1 };
     std::atomic<int> currentPass { 0 };
     std::atomic<int> chainPosition { -1 }; // index into the chain, or -1 when no chain plays
+    std::atomic<juce::uint64> droppedEvents { 0 }; // notes that didn't fit in one block's event list
 
     //==============================================================================
     void prepare (double sampleRate) override;

@@ -132,6 +132,7 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void timerCallback() override;
     void reportBadAudio();
+    void reportPatternChanges();
     void logHeartbeat (bool stateChanged);
     void rebuildConnections();
     void connectAudio (juce::AudioProcessorGraph::NodeID from, juce::AudioProcessorGraph::NodeID to);
@@ -159,6 +160,8 @@ private:
     juce::String lastError;
 
     int timerTicks = 0, pendingLoads = 0;
+    int loggedPlayingPattern = -1;
+    juce::uint64 loggedDroppedEvents = 0;
     juce::uint64 callbacksAtLastHeartbeat = 0, notesAtLastHeartbeat = 0, blocksAtLastCheck = 0;
     bool wasPlaying = false, audioWasRunning = false;
 

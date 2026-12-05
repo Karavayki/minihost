@@ -14,7 +14,7 @@ namespace
     String activity { "starting" };
 
     std::atomic<uint32> lastTick { 0 };
-    std::atomic<int> stallCount { 0 };
+    std::atomic<int> stallCount { 0 }, pluginLoadStallCount { 0 };
     std::atomic<int> abortAfterStallMs { 0 };
 
     String currentThreadName()
@@ -75,6 +75,8 @@ namespace
                     stalled = true;
                     stallStart = last;
                     ++stallCount;
+                    if (mlog::getActivity().startsWith ("loading plugin"))
+                        ++pluginLoadStallCount;
                     mlog::warn ("UI stall: no response for " + String (gap) + " ms, while: " + mlog::getActivity());
                 }
                 else if (stalled && gap < 500)
@@ -165,7 +167,7 @@ namespace mlog
     }
 
     void messageThreadTick()                { lastTick = Time::getMillisecondCounter(); }
-    int getStallCount()                     { return stallCount.load(); }
-    void resetStallCount()                  { stallCount = 0; }
+    int getStallCount (bool includePluginLoads)  { return stallCount.load() - (includePluginLoads ? 0 : pluginLoadStallCount.load()); }
+    void resetStallCount()                       { stallCount = 0; pluginLoadStallCount = 0; }
     void setAbortAfterStallMs (int ms)      { abortAfterStallMs = ms; }
 }

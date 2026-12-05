@@ -1,6 +1,6 @@
 # MiniHost v2: the pattern sequencer
 
-Phase 1 is built (branch `v2-pattern-sequencer`). Phases 2 and 3 are still to do.
+Status: phase 1 is built; phases 2 and 3 are still to do.
 
 ## Goal
 

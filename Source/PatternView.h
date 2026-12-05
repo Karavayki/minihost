@@ -44,7 +44,7 @@ public:
     juce::Button& getPatternButton (int i)           { return *patternButtons[i]; }
     juce::Button& getBankButton (int i)              { return *bankButtons[i]; }
     juce::Button& getPageButton (int i)              { return *pageButtons[i]; }
-    juce::Button& getChainAddButton()                { return chainAdd; }
+    juce::Button& getChainBuildButton()              { return chainBuild; }
     juce::Button& getChainClearButton()              { return chainClear; }
     juce::Button& getFillLatch()                     { return fillLatch; }
     juce::Button& getRetrigButton()                  { return retrigOn; }
@@ -72,6 +72,21 @@ private:
     pattern::Trig& selectedTrig() { return edited().trigs[(size_t) selectedStep]; }
     void changed();               // publish and refresh after an edit
     void clickStep (int indexOnPage);
+    void updateFill();
+
+    void setUpPatternBar();
+    void setUpPatternSettings();
+    void setUpGrid();
+    void setUpInspector();
+    void addSlider (juce::Slider&, juce::Slider::SliderStyle, double lowest, double highest, int textBoxWidth = 44);
+    void addBox (juce::ComboBox&, const juce::StringArray& items, const juce::String& tooltip);
+
+    // Applies an edit made in a control, unless the control is only being filled in from the data
+    void edit (const std::function<void()>& change);
+
+    // Edits are logged as "before -> after" once they settle, so a slider drag is one entry
+    void flushEditLog();
+    void rememberLoggedState();
     void choosePattern (int index);
     void refreshSteps();
     void refreshInspector();
@@ -83,9 +98,15 @@ private:
     int shownPlayStep = -1, shownPlayingPattern = -1, shownRequested = -1, shownPass = 0;
     bool updating = false; // true while controls are set from the data, so their callbacks don't write back
 
+    pattern::Pattern loggedPattern;  // the edited pattern as last logged
+    int loggedIndex = 0;
+    std::vector<int> loggedChain;
+    juce::uint32 lastEditTime = 0;
+    bool editPending = false, loggedFill = false;
+
     juce::Label patternLabel { {}, "Pattern" }, chainTitle { {}, "Chain" }, chainLabel, statusLabel;
     juce::OwnedArray<juce::TextButton> bankButtons, patternButtons, pageButtons;
-    juce::TextButton chainAdd { "Add" }, chainClear { "Clear" }, fillButton { "Fill" }, fillLatch { "Latch" };
+    juce::TextButton chainBuild { "Build" }, chainClear { "Clear" }, fillButton { "Fill" }, fillLatch { "Latch" };
 
     juce::Label lengthLabel { {}, "Steps" }, speedLabel { {}, "Speed" }, changeLabel { {}, "Change" },
                 swingLabel { {}, "Swing" }, chanceLabel { {}, "Chance" }, tempoLabel { {}, "Tempo" };

@@ -665,6 +665,49 @@ public:
     }
 };
 
+//==============================================================================
+// Keeps the README honest about the things a test can check
+class ReadmeTests final : public UnitTest
+{
+public:
+    ReadmeTests() : UnitTest ("README matches the code", "unit") {}
+
+    void runTest() override
+    {
+        const File root { MINIHOST_SOURCE_DIR };
+        const auto readme = root.getChildFile ("README.md").loadFileAsString();
+
+        beginTest ("every source file and document is in the README");
+        expect (readme.isNotEmpty(), "README.md found");
+        for (auto& file : root.getChildFile ("Source").findChildFiles (File::findFiles, false, "*.h;*.cpp"))
+            expect (readme.contains ("Source/" + file.getFileNameWithoutExtension() + "."), file.getFileName() + " isn't in the README");
+        for (auto& file : root.getChildFile ("docs").findChildFiles (File::findFiles, false))
+            expect (readme.contains ("docs/" + file.getFileName()), file.getFileName() + " isn't in the README");
+
+        beginTest ("every command-line option the app reads is documented");
+        {
+            const auto main = root.getChildFile ("Source/Main.cpp").loadFileAsString();
+            StringArray options;
+            for (int at = main.indexOf ("\"--"); at >= 0; at = main.indexOf (at + 1, "\"--"))
+                options.addIfNotAlreadyThere (main.substring (at + 1, main.indexOf (at + 1, "\"")));
+
+            options.removeString ("--scan-one"); // helper processes, not for people
+            options.removeString ("--validate");
+            expect (options.size() >= 3, "options found in Main.cpp: " + options.joinIntoString (" "));
+            for (auto& option : options)
+                expect (readme.contains ("`" + option), option + " isn't documented in the README");
+        }
+
+        beginTest ("the README gives the note ranges the code uses");
+        for (auto range : { notes::simpleRange, notes::patternRange })
+        {
+            const auto text = notes::toName (range.lowest) + " to " + notes::toName (range.highest);
+            expect (readme.contains (text), "the README doesn't mention " + text);
+        }
+    }
+};
+
+static ReadmeTests readmeTests;
 static StepSequencerTests stepSequencerTests;
 static NotesTests notesTests;
 static SampleGuardTests sampleGuardTests;

@@ -202,6 +202,40 @@ public:
             expect (loaded.chain == project.chain, "chain");
         }
 
+        beginTest ("changes are described as before and after, for the log");
+        {
+            Pattern before;
+            before.trigs[12] = { true, 60, 100 };
+            auto after = before;
+            expect (describeChanges (before, after).isEmpty(), "no change, nothing to say");
+
+            after.swing = 66;
+            after.bpm = 130.0;
+            after.trigs[0] = { true, 62, 90 };
+            after.trigs[12].note = 67;
+            after.trigs[12].velocity = 55;
+            after.trigs[12].condition = { Condition::ratio, 50, 1, 4 };
+            after.trigs[12].retrig.on = true;
+            const auto text = describeChanges (before, after).joinIntoString ("; ");
+            for (auto expected : { "tempo Same -> 130", "swing 50% -> 66%", "step 1 added: D3, velocity 90",
+                                   "step 13: note C3 -> G3, velocity 100 -> 55, condition None -> 1:4, retrig off -> on" })
+                expect (text.contains (expected), "'" + String (expected) + "' in: " + text);
+
+            auto removed = before;
+            removed.trigs[12].on = false;
+            expectEquals (describeChanges (before, removed).joinIntoString ("; "), String ("step 13 removed"));
+
+            Pattern longer = before;
+            longer.setLength (64); // copies the trig into 3 more pages
+            for (int i = 0; i < 16; ++i)
+                longer.trigs[(size_t) (16 + i)].on = true;
+            const auto many = describeChanges (before, longer);
+            expect (many[0] == "steps 16 -> 64" && many[many.size() - 1].startsWith ("and "), "long lists are cut short: " + many.joinIntoString ("; "));
+
+            expectEquals (describeChain ({ 0, 3, 0 }), String ("A01 A04 A01"));
+            expectEquals (describeChain ({}), String ("empty"));
+        }
+
         beginTest ("the snapshot slot hands over the newest copy and frees old ones");
         {
             struct Counted
@@ -467,6 +501,49 @@ public:
             for (auto& n : onsOnly (rig.run (5 * 4 * stepSamples)))
                 order.add (n.note);
             expect (order == Array<int> { 62, 60, 61, 62, 60 }, "order");
+        }
+
+        beginTest ("a chain built while playing starts at the next change point");
+        {
+            Rig rig;
+            for (int i : { 0, 1, 2 })
+            {
+                rig.project.patterns[(size_t) i].length = 4;
+                rig.trig (i, 0, 60 + i);
+            }
+            rig.start();
+            rig.run (stepSamples); // playing pattern A01, no chain yet
+
+            rig.project.chain = { 1, 2 };
+            rig.player.setProject (rig.project);
+            Array<int> order;
+            for (auto& n : onsOnly (rig.run (4 * 4 * stepSamples)))
+                order.add (n.note);
+            expect (order == Array<int> { 61, 62, 61, 62 }, "the chain took over: " + String (order.size()));
+
+            rig.project.chain.clear();
+            rig.player.setProject (rig.project);
+            rig.run (512);
+            expectEquals (rig.player.chainPosition.load(), -1, "clearing the chain forgets its position");
+        }
+
+        beginTest ("notes that don't fit in one block are counted, not lost silently");
+        {
+            Rig rig;
+            auto& p = rig.project.patterns[0];
+            p.length = 64;
+            for (int step = 0; step < 64; ++step)
+                rig.trig (0, step).retrig = { true, 16, 1.0, 0 }; // 1/80: 5 notes per step, 320 per pass
+            rig.start();
+            rig.run (2 * 64 * stepSamples, [] { return 2 * 64 * stepSamples; }); // two passes in one huge block
+            expectEquals ((int) rig.player.droppedEvents.load(), 640 - 512, "the block holds 512 notes");
+            expectEquals ((int) rig.notesSent.load(), 512);
+
+            Rig normal;
+            normal.project.patterns[0] = p;
+            normal.start();
+            normal.run (2 * 64 * stepSamples);
+            expectEquals ((int) normal.player.droppedEvents.load(), 0, "none dropped with normal block sizes");
         }
 
         beginTest ("a pattern with its own tempo sets it when it starts");

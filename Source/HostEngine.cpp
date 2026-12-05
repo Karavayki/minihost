@@ -229,6 +229,7 @@ void HostEngine::timerCallback()
     sequencer().patternPlayer().collectGarbage();
 
     reportBadAudio();
+    reportPatternChanges();
 
     const bool playing = sequencer().playing.load();
     const bool audioRunning = isAudioRunning();
@@ -268,6 +269,34 @@ void HostEngine::reportBadAudio()
         lastError = slotLabel (i) + " '" + s.desc.name + "' produced invalid audio. MiniHost replaced it with silence.";
         mlog::warn ("audio: " + slotLabel (i) + " '" + s.desc.name + "' has produced " + String (bad) + " invalid samples");
         sendChangeMessage();
+    }
+}
+
+// The audio thread changes patterns (a queued pattern taking over, a chain moving on);
+// it can't log, so the timer logs what it sees.
+void HostEngine::reportPatternChanges()
+{
+    auto& seq = sequencer();
+    auto& player = seq.patternPlayer();
+    const bool patternPlaying = seq.playing.load() && seq.mode.load() == (int) StepSequencer::Mode::pattern;
+
+    if (const int playingNow = patternPlaying ? player.playingPattern.load() : -1; playingNow != loggedPlayingPattern)
+    {
+        loggedPlayingPattern = playingNow;
+        if (playingNow >= 0)
+        {
+            const int chainPosition = player.chainPosition.load();
+            mlog::info ("pattern: playing " + pattern::patternName (playingNow)
+                        + (chainPosition >= 0 ? ", chain position " + String (chainPosition + 1) : String())
+                        + ", tempo " + String (seq.bpm.load()));
+        }
+    }
+
+    if (const auto dropped = player.droppedEvents.load(); dropped != loggedDroppedEvents)
+    {
+        mlog::error ("pattern: " + String ((int64) (dropped - loggedDroppedEvents))
+                     + " notes dropped because too many fell in one audio block");
+        loggedDroppedEvents = dropped;
     }
 }
 
@@ -389,6 +418,9 @@ void HostEngine::loadPlugin (int slot, const PluginDescription& desc, const Memo
                 sendChangeMessage();
                 return;
             }
+
+            if (const auto took = Time::getMillisecondCounter() - start; took > 1000)
+                mlog::warn ("load: '" + desc.name + "' took " + String (took) + " ms; the window can't respond while a VST3 plugin loads");
 
             const bool stereo = requestStereoLayout (*plugin);
             mlog::info ("load: '" + desc.name + "' instantiated in " + String (Time::getMillisecondCounter() - start) + " ms, "
