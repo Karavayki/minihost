@@ -19,7 +19,7 @@ namespace
         int64 at;
         bool on;
         int note, velocity;
-        bool operator== (const Note& o) const { return at == o.at && on == o.on && note == o.note && velocity == o.velocity; }
+        bool operator== (const Note&) const = default;
     };
 
     String describe (const std::vector<Note>& notes, size_t count = 6)

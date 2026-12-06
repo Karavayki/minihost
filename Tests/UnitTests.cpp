@@ -16,10 +16,7 @@ namespace
         enum Kind { on, off, allOff, clock, start, stop, other } kind;
         int note, velocity, channel;
 
-        bool operator== (const Event& o) const
-        {
-            return position == o.position && kind == o.kind && note == o.note && velocity == o.velocity && channel == o.channel;
-        }
+        bool operator== (const Event&) const = default;
     };
 
     String describe (const Event& e)

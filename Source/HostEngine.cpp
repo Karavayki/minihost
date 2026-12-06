@@ -1,6 +1,7 @@
 #include "HostEngine.h"
 #include "ToolWindow.h"
 #include "Log.h"
+#include <algorithm>
 
 using namespace juce;
 using NodeID = AudioProcessorGraph::NodeID;
@@ -589,10 +590,7 @@ void HostEngine::clearSlot (int slot)
 
 bool HostEngine::isAnySlotLoading() const
 {
-    for (auto& s : slots)
-        if (s.loading)
-            return true;
-    return false;
+    return std::ranges::any_of (slots, &Slot::loading);
 }
 
 String HostEngine::getSlotName (int slot) const

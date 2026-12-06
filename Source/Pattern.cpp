@@ -1,5 +1,6 @@
 #include "Pattern.h"
 #include "Notes.h"
+#include <algorithm>
 
 using namespace juce;
 
@@ -7,17 +8,18 @@ namespace pattern
 {
     bool evaluate (const TrigCondition& c, const ConditionContext& context)
     {
+        using enum Condition;
         switch (c.type)
         {
-            case Condition::none:     return true;
-            case Condition::fill:     return context.fill;
-            case Condition::notFill:  return ! context.fill;
-            case Condition::pre:      return context.previousResult;
-            case Condition::notPre:   return ! context.previousResult;
-            case Condition::first:    return context.pass == 1;
-            case Condition::notFirst: return context.pass != 1;
-            case Condition::percent:  return context.random * 100.0f < (float) c.percent;
-            case Condition::ratio:
+            case none:     return true;
+            case fill:     return context.fill;
+            case notFill:  return ! context.fill;
+            case pre:      return context.previousResult;
+            case notPre:   return ! context.previousResult;
+            case first:    return context.pass == 1;
+            case notFirst: return context.pass != 1;
+            case percent:  return context.random * 100.0f < (float) c.percent;
+            case ratio:
             {
                 const int b = jlimit (1, 8, c.b);
                 const int a = jlimit (1, b, c.a);
@@ -34,17 +36,18 @@ namespace pattern
 
     String describe (const TrigCondition& c)
     {
+        using enum Condition;
         switch (c.type)
         {
-            case Condition::none:     return "None";
-            case Condition::fill:     return "Fill";
-            case Condition::notFill:  return "Not fill";
-            case Condition::pre:      return "Previous";
-            case Condition::notPre:   return "Not previous";
-            case Condition::first:    return "First";
-            case Condition::notFirst: return "Not first";
-            case Condition::percent:  return String (c.percent) + "%";
-            case Condition::ratio:    return String (c.a) + ":" + String (c.b);
+            case none:     return "None";
+            case fill:     return "Fill";
+            case notFill:  return "Not fill";
+            case pre:      return "Previous";
+            case notPre:   return "Not previous";
+            case first:    return "First";
+            case notFirst: return "Not first";
+            case percent:  return String (c.percent) + "%";
+            case ratio:    return String (c.a) + ":" + String (c.b);
         }
         return {};
     }
@@ -90,10 +93,7 @@ namespace pattern
     //==============================================================================
     bool Pattern::isEmpty() const
     {
-        for (auto& t : trigs)
-            if (t.on)
-                return false;
-        return true;
+        return std::ranges::none_of (trigs, &Trig::on);
     }
 
     void Pattern::setLength (int newLength)
@@ -108,12 +108,6 @@ namespace pattern
                 trigs[(size_t) (page * stepsPerPage + i)] = trigs[(size_t) ((page % oldPages) * stepsPerPage + i)];
 
         length = newLength;
-    }
-
-    bool Pattern::operator== (const Pattern& o) const
-    {
-        return trigs == o.trigs && length == o.length && speedIndex == o.speedIndex && changeLength == o.changeLength
-            && exactlyEqual (bpm, o.bpm) && swing == o.swing && chance == o.chance;
     }
 
     //==============================================================================

@@ -28,7 +28,7 @@ namespace pattern
         int percent = 50;  // for Condition::percent, 1..99
         int a = 1, b = 2;  // for Condition::ratio: plays on pass a of every b, 1 <= a <= b <= 8
 
-        bool operator== (const TrigCondition& o) const { return type == o.type && percent == o.percent && a == o.a && b == o.b; }
+        bool operator== (const TrigCondition&) const = default;
     };
 
     // What a condition is judged against
@@ -57,7 +57,7 @@ namespace pattern
         double length = 1.0;  // in steps, or infinite
         int fade = 0;         // -128 fades out completely over the length, 127 fades in completely
 
-        bool operator== (const Retrig& o) const { return on == o.on && rateIndex == o.rateIndex && juce::exactlyEqual (length, o.length) && fade == o.fade; }
+        bool operator== (const Retrig&) const = default;
     };
 
     // Velocity of a retrig `position` (0..1) of the way through its length
@@ -74,11 +74,7 @@ namespace pattern
         TrigCondition condition {};
         Retrig retrig {};
 
-        bool operator== (const Trig& o) const
-        {
-            return on == o.on && note == o.note && velocity == o.velocity && juce::exactlyEqual (length, o.length)
-                && nudge == o.nudge && condition == o.condition && retrig == o.retrig;
-        }
+        bool operator== (const Trig&) const = default;
     };
 
     // Playback speeds relative to the tempo
@@ -112,7 +108,7 @@ namespace pattern
         // existing pages.
         void setLength (int newLength);
 
-        bool operator== (const Pattern& o) const;
+        bool operator== (const Pattern&) const = default;
     };
 
     struct Project
@@ -135,7 +131,7 @@ namespace pattern
     struct Placement
     {
         int step, nudge;
-        bool operator== (const Placement& o) const { return step == o.step && nudge == o.nudge; }
+        bool operator== (const Placement&) const = default;
     };
     Placement placeNote (double stepsIntoPattern, int patternLength, bool quantize);
 

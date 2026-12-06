@@ -140,10 +140,20 @@ if(MINIHOST_BUILD_TESTS)
 endif()
 
 #==============================================================================
-# Warnings as errors, for MiniHost's own sources only: JUCE's sources compile into the
-# same targets, and their warnings are JUCE's to fix.
+# Options for MiniHost's own sources only: JUCE's sources compile into the same
+# targets, and their warnings are JUCE's to fix.
+set(MINIHOST_OWN_OPTIONS)
+
 if(MINIHOST_WERROR AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    set_source_files_properties(${MINIHOST_APP_SOURCES} ${MINIHOST_TEST_SOURCES}
-        Tests/fixtures/CrashPlugin.c Tests/fixtures/HangPlugin.c Tests/fixtures/Lv2Fixtures.c
-        PROPERTIES COMPILE_OPTIONS -Werror)
+    list(APPEND MINIHOST_OWN_OPTIONS -Werror)
 endif()
+
+# Clang's -Wfloat-equal also fires inside defaulted comparisons, which compare their
+# floating-point members exactly on purpose. GCC's doesn't, so GCC keeps the check.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    list(APPEND MINIHOST_OWN_OPTIONS -Wno-float-equal)
+endif()
+
+set_source_files_properties(${MINIHOST_APP_SOURCES} ${MINIHOST_TEST_SOURCES}
+    Tests/fixtures/CrashPlugin.c Tests/fixtures/HangPlugin.c Tests/fixtures/Lv2Fixtures.c
+    PROPERTIES COMPILE_OPTIONS "${MINIHOST_OWN_OPTIONS}")
