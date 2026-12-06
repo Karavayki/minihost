@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "StepSequencer.h"
 #include "Timeline.h"
+#include "Realtime.h"
 
 // MiniHost's timeline, and the play head every plugin sees: tempo, 4/4 time, the
 // position in beats and whether MiniHost is playing. Tempo-synced plugins (delays,
@@ -29,7 +30,7 @@ public:
 
     void setSampleRate (double newRate) { sampleRate = newRate > 0.0 ? newRate : 44100.0; }
 
-    void advance (int numSamples)
+    void advance (int numSamples) MINIHOST_NONBLOCKING
     {
         const bool shouldRun = sequencer.playing.load();
         bpm = juce::jlimit (20.0, 300.0, sequencer.bpm.load());

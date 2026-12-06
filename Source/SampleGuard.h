@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "Realtime.h"
 
 // Sits after each plugin in the chain. A NaN or infinite sample from one plugin
 // can get stuck in the feedback path of a later delay or reverb and silence
@@ -19,7 +20,7 @@ public:
     using juce::AudioProcessor::processBlock; // the double-precision version stays the base class's
 
 
-    void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override
+    void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) MINIHOST_NONBLOCKING override
     {
         juce::uint64 bad = 0;
         for (int ch = 0; ch < buffer.getNumChannels(); ++ch)

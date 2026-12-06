@@ -238,6 +238,22 @@ screenshots of the window, in white-key mode and with the Pattern sequencer, to
 seconds in the GUI test, stops the run with a `FATAL` line naming where it got stuck,
 instead of waiting for ctest's timeout.
 
+### Checks
+
+CMake presets build MiniHost in its own folder for each kind of check, and run the
+tests that apply:
+
+```bash
+cmake --workflow --preset clang      # Clang, clang-tidy, cppcheck and codespell
+cmake --workflow --preset asan       # AddressSanitizer and UndefinedBehaviorSanitizer
+cmake --workflow --preset tsan       # ThreadSanitizer
+cmake --workflow --preset rtsan      # RealtimeSanitizer: no allocation or lock on the audio thread
+cmake --workflow --preset coverage   # line coverage, written to build-cov/coverage/index.html
+```
+
+They need `clang`, `clang-tidy`, `cppcheck`, `codespell` and `gcovr`, and for
+RealtimeSanitizer `libclang-rt-21-dev`.
+
 ## Code
 
 | Path | What it does |
@@ -261,6 +277,7 @@ instead of waiting for ctest's timeout.
 | `Source/Notes.h` | Note names, the two note ranges (C0 to C5 and C0 to C7) and the two scales |
 | `Source/HostEngine.*` | Audio device, plugin chain, plugin loading, scanning, session, heartbeat log |
 | `Source/SampleGuard.h` | Replaces NaN and infinite samples after each plugin |
+| `Source/Realtime.h` | `MINIHOST_NONBLOCKING`, which marks the audio thread's functions for RealtimeSanitizer |
 | `Source/PluginScanner.*` | Helper-process VST3 scanning, LV2 metadata, the background scan |
 | `Source/PluginValidator.*` | The test run in helper processes, and the rejected list |
 | `Source/MainComponent.*` | The main window |

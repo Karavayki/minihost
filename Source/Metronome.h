@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "Transport.h"
+#include "Realtime.h"
 
 // The click. A graph node mixed straight into the output, after the plugin chain.
 // It clicks on every beat of the transport, including the count-in, with a higher,
@@ -28,7 +29,7 @@ public:
 
     using juce::AudioProcessor::processBlock; // the double-precision version stays the base class's
 
-    void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override
+    void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) MINIHOST_NONBLOCKING override
     {
         buffer.clear();
         const bool running = transport.isRunning();

@@ -165,7 +165,7 @@ void HostEngine::changeListenerCallback (ChangeBroadcaster* source)
 
 //==============================================================================
 // Audio thread: no locks, no allocation, no logging.
-void HostEngine::cleanAndMeasure (Meter& m, float* const* channels, int numChannels, int numSamples)
+void HostEngine::cleanAndMeasure (Meter& m, float* const* channels, int numChannels, int numSamples) MINIHOST_NONBLOCKING
 {
     float peak = 0.0f;
     uint64 bad = 0;

@@ -22,11 +22,57 @@
         "CMAKE_CXX_COMPILER": "clang++",
         "MINIHOST_STATIC_CHECKS": "ON"
       }
+    },
+    {
+      "name": "sanitizer",
+      "hidden": true,
+      "inherits": "clang",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "MINIHOST_WERROR": "OFF",
+        "MINIHOST_STATIC_CHECKS": "OFF"
+      }
+    },
+    {
+      "name": "asan",
+      "displayName": "Clang with AddressSanitizer and UndefinedBehaviorSanitizer",
+      "inherits": "sanitizer",
+      "binaryDir": "${sourceDir}/build-asan",
+      "cacheVariables": { "MINIHOST_SANITIZERS": "address,undefined" }
+    },
+    {
+      "name": "tsan",
+      "displayName": "Clang with ThreadSanitizer",
+      "inherits": "sanitizer",
+      "binaryDir": "${sourceDir}/build-tsan",
+      "cacheVariables": { "MINIHOST_SANITIZERS": "thread" }
+    },
+    {
+      "name": "rtsan",
+      "displayName": "Clang with RealtimeSanitizer",
+      "inherits": "sanitizer",
+      "binaryDir": "${sourceDir}/build-rtsan",
+      "cacheVariables": { "MINIHOST_SANITIZERS": "realtime" }
+    },
+    {
+      "name": "coverage",
+      "displayName": "GCC debug build that measures test coverage",
+      "inherits": "release",
+      "binaryDir": "${sourceDir}/build-cov",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "MINIHOST_COVERAGE": "ON"
+      }
     }
   ],
   "buildPresets": [
     { "name": "release", "configurePreset": "release" },
-    { "name": "clang", "configurePreset": "clang" }
+    { "name": "clang", "configurePreset": "clang" },
+    { "name": "asan", "configurePreset": "asan", "targets": [ "MiniHostTests" ] },
+    { "name": "tsan", "configurePreset": "tsan", "targets": [ "MiniHostTests" ] },
+    { "name": "rtsan", "configurePreset": "rtsan", "targets": [ "MiniHostTests" ] },
+    { "name": "coverage", "configurePreset": "coverage", "targets": [ "MiniHostTests" ] },
+    { "name": "coverage-report", "configurePreset": "coverage", "targets": [ "coverage" ] }
   ],
   "testPresets": [
     {
@@ -42,6 +88,47 @@
       "inherits": "release",
       "configurePreset": "clang",
       "filter": { "include": { "label": "^(unit|static)$" } }
+    },
+    {
+      "name": "asan",
+      "displayName": "The unit and integration tests under AddressSanitizer and UndefinedBehaviorSanitizer",
+      "inherits": "release",
+      "configurePreset": "asan",
+      "filter": { "include": { "label": "^(unit|integration)$" } },
+      "environment": {
+        "DEBUGINFOD_URLS": "",
+        "ASAN_OPTIONS": "detect_leaks=1",
+        "UBSAN_OPTIONS": "print_stacktrace=1"
+      }
+    },
+    {
+      "name": "tsan",
+      "displayName": "The unit tests under ThreadSanitizer",
+      "inherits": "release",
+      "configurePreset": "tsan",
+      "filter": { "include": { "label": "^unit$" } },
+      "environment": {
+        "DEBUGINFOD_URLS": "",
+        "TSAN_OPTIONS": "halt_on_error=1:second_deadlock_stack=1"
+      }
+    },
+    {
+      "name": "rtsan",
+      "displayName": "The unit tests under RealtimeSanitizer",
+      "inherits": "release",
+      "configurePreset": "rtsan",
+      "filter": { "include": { "label": "^unit$" } },
+      "environment": {
+        "DEBUGINFOD_URLS": "",
+        "RTSAN_OPTIONS": "halt_on_error=1"
+      }
+    },
+    {
+      "name": "coverage",
+      "displayName": "The unit and integration tests, counting the lines they run",
+      "inherits": "release",
+      "configurePreset": "coverage",
+      "filter": { "include": { "label": "^(unit|integration)$" } }
     }
   ],
   "workflowPresets": [
@@ -59,6 +146,39 @@
         { "type": "configure", "name": "clang" },
         { "type": "build", "name": "clang" },
         { "type": "test", "name": "clang" }
+      ]
+    },
+    {
+      "name": "asan",
+      "steps": [
+        { "type": "configure", "name": "asan" },
+        { "type": "build", "name": "asan" },
+        { "type": "test", "name": "asan" }
+      ]
+    },
+    {
+      "name": "tsan",
+      "steps": [
+        { "type": "configure", "name": "tsan" },
+        { "type": "build", "name": "tsan" },
+        { "type": "test", "name": "tsan" }
+      ]
+    },
+    {
+      "name": "rtsan",
+      "steps": [
+        { "type": "configure", "name": "rtsan" },
+        { "type": "build", "name": "rtsan" },
+        { "type": "test", "name": "rtsan" }
+      ]
+    },
+    {
+      "name": "coverage",
+      "steps": [
+        { "type": "configure", "name": "coverage" },
+        { "type": "build", "name": "coverage" },
+        { "type": "test", "name": "coverage" },
+        { "type": "build", "name": "coverage-report" }
       ]
     }
   ]

@@ -7,6 +7,7 @@
 #include "LiveRecorder.h"
 #include "Timeline.h"
 #include "KeyboardQueue.h"
+#include "Realtime.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -117,7 +118,7 @@ public:
     using juce::AudioProcessor::processBlock; // the double-precision version stays the base class's
 
 
-    void processBlock (juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi) override
+    void processBlock (juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi) MINIHOST_NONBLOCKING override
     {
         audio.clear();
         blocksProcessed.fetch_add (1, std::memory_order_relaxed);

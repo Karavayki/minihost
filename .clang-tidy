@@ -26,6 +26,9 @@ Checks:
   # JUCE registers each unit test through a static instance.
   - -cppcoreguidelines-avoid-non-const-global-variables
 
+  # The only macro is MINIHOST_NONBLOCKING, a compiler attribute nothing else can express.
+  - -cppcoreguidelines-macro-usage
+
   # Public std::atomic settings are how the GUI hands values to the audio thread.
   - -cppcoreguidelines-non-private-member-variables-in-classes
   - -misc-non-private-member-variables-in-classes

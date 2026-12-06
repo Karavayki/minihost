@@ -7,6 +7,7 @@
 #include "Transport.h"
 #include "Metronome.h"
 #include "PatternEditor.h"
+#include "Realtime.h"
 
 // The audio side of MiniHost: the device, the known plugins and this graph:
 //
@@ -164,7 +165,7 @@ private:
     void saveScanResults();
     juce::PluginDescription findInstalledPlugin (const juce::PluginDescription& saved) const;
     static juce::String slotLabel (int slot);
-    static void cleanAndMeasure (Meter&, float* const* channels, int numChannels, int numSamples);
+    static void cleanAndMeasure (Meter&, float* const* channels, int numChannels, int numSamples) MINIHOST_NONBLOCKING;
 
     Options options;
     std::shared_ptr<int> alive = std::make_shared<int> (0); // async callbacks check this before touching the engine

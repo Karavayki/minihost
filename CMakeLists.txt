@@ -11,6 +11,42 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # can't stop anyone's build; the presets in CMakePresets.json turn it on.
 option(MINIHOST_WERROR "Treat warnings in MiniHost's own code as errors" OFF)
 
+# Sanitizers, for the test builds in CMakePresets.json: "address,undefined", "thread"
+# or "realtime". They apply to everything built, JUCE included, so that every call
+# across the boundary is checked. "realtime" needs Clang; it turns on the checks
+# that MINIHOST_NONBLOCKING (Source/Realtime.h) marks functions for.
+set(MINIHOST_SANITIZERS "" CACHE STRING "Comma-separated sanitizers to build with, such as address,undefined")
+
+if(MINIHOST_SANITIZERS)
+    add_compile_options(-fsanitize=${MINIHOST_SANITIZERS} -fno-sanitize-recover=all -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=${MINIHOST_SANITIZERS})
+
+    # The LV2 libraries bundled with JUCE (serd, sord) call C callbacks through
+    # pointers of a slightly different type, which works on every real platform but
+    # which UndefinedBehaviorSanitizer's function check reports.
+    if(MINIHOST_SANITIZERS MATCHES "undefined" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        add_compile_options(-fno-sanitize=function)
+    endif()
+
+    if(MINIHOST_SANITIZERS MATCHES "realtime")
+        add_compile_definitions(MINIHOST_REALTIME_CHECKS)
+        # Marking a function nonblocking makes Clang suggest noexcept too. The audio
+        # thread's functions override JUCE's, which aren't noexcept.
+        add_compile_options(-Wno-perf-constraint-implies-noexcept)
+    endif()
+endif()
+
+# Line coverage of MiniHost's own code by the tests, with GCC. The coverage target
+# writes the report from the counts the tests leave behind; see the coverage preset.
+option(MINIHOST_COVERAGE "Measure which lines of MiniHost's code the tests run" OFF)
+
+if(MINIHOST_COVERAGE)
+    if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        message(FATAL_ERROR "MINIHOST_COVERAGE needs GCC, for gcov")
+    endif()
+    add_link_options(--coverage)
+endif()
+
 # JUCE is vendored as a git checkout (tag 8.0.15) in external/JUCE. Its headers are
 # system headers to our code, so their warnings don't show up among ours.
 add_subdirectory(external/JUCE SYSTEM)
@@ -186,6 +222,10 @@ if(MINIHOST_WERROR AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     list(APPEND MINIHOST_OWN_OPTIONS -Werror)
 endif()
 
+if(MINIHOST_COVERAGE)
+    list(APPEND MINIHOST_OWN_OPTIONS --coverage)
+endif()
+
 # Clang's -Wfloat-equal also fires inside defaulted comparisons, which compare their
 # floating-point members exactly on purpose. GCC's doesn't, so GCC keeps the check.
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -195,3 +235,14 @@ endif()
 set_source_files_properties(${MINIHOST_APP_SOURCES} ${MINIHOST_TEST_SOURCES}
     Tests/fixtures/CrashPlugin.c Tests/fixtures/HangPlugin.c Tests/fixtures/Lv2Fixtures.c
     PROPERTIES COMPILE_OPTIONS "${MINIHOST_OWN_OPTIONS}")
+
+if(MINIHOST_COVERAGE)
+    find_program(GCOVR NAMES gcovr REQUIRED)
+    add_custom_target(coverage
+        COMMAND ${GCOVR} --root ${CMAKE_SOURCE_DIR} --object-directory ${CMAKE_BINARY_DIR}
+                --filter ${CMAKE_SOURCE_DIR}/Source/ --print-summary --sort uncovered-percent
+                --txt ${CMAKE_BINARY_DIR}/coverage.txt --html-details ${CMAKE_BINARY_DIR}/coverage/index.html
+        COMMENT "Writing the coverage report to ${CMAKE_BINARY_DIR}/coverage"
+        VERBATIM)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/coverage)
+endif()
