@@ -5,6 +5,7 @@
 #include "SnapshotSlot.h"
 #include "StepSequencer.h"
 #include "HostEngine.h"
+#include <thread>
 
 using namespace juce;
 using namespace pattern;
@@ -114,6 +115,7 @@ public:
         projectSurvivesSaving();
         changesAreDescribed();
         snapshotSlotHandsOver();
+        snapshotSlotAcrossThreads();
     }
 
 private:
@@ -286,6 +288,57 @@ private:
         expectEquals (live.load(), 0, "everything freed at the end");
     }
 
+    void snapshotSlotAcrossThreads()
+    {
+        beginTest ("the snapshot slot hands whole copies to another thread, never an older one");
+        // This thread publishes numbered copies while a second thread takes them, as the
+        // audio thread does. In a ThreadSanitizer build this also checks the hand-over
+        // for data races.
+        struct Numbered
+        {
+            Numbered (int n, std::atomic<int>& l) : live (l) { values.fill (n); ++live; }
+            ~Numbered() { --live; }
+            std::array<int, 64> values {};
+            std::atomic<int>& live;
+        };
+
+        constexpr int numCopies = 20000;
+        std::atomic<int> live { 0 }, newest { 0 }, torn { 0 }, older { 0 };
+        {
+            SnapshotSlot<Numbered> slot;
+            std::atomic<bool> finished { false };
+            std::thread audio ([&]
+            {
+                while (! finished)
+                {
+                    if (const auto* copy = slot.acquire())
+                    {
+                        const int n = copy->values.front();
+                        if (std::ranges::any_of (copy->values, [n] (int v) { return v != n; }))
+                            ++torn;
+                        if (n < newest)
+                            ++older;
+                        newest = n;
+                    }
+                }
+            });
+
+            for (int n = 1; n <= numCopies; ++n)
+                slot.publish (std::make_unique<Numbered> (n, live));
+
+            // The thread takes the last copy once the one before it has been freed
+            const auto deadline = Time::getMillisecondCounter() + 5000;
+            while (newest != numCopies && Time::getMillisecondCounter() < deadline)
+                slot.collect();
+
+            finished = true;
+            audio.join();
+        }
+        expectEquals (newest.load(), numCopies, "the newest copy arrives");
+        expectEquals (torn.load(), 0, "no copy is seen half-written");
+        expectEquals (older.load(), 0, "copies never go back in time");
+        expectEquals (live.load(), 0, "every copy is freed");
+    }
 };
 
 //==============================================================================

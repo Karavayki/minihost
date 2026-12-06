@@ -5,6 +5,8 @@
 #include "ComputerKeyboard.h"
 #include "Metronome.h"
 #include "TapTempo.h"
+#include "LiveRecorder.h"
+#include <thread>
 
 using namespace juce;
 
@@ -106,6 +108,44 @@ public:
             expectEquals (pattern::nearestLength (2.2), 2.0);
             expectEquals (pattern::nearestLength (3.8), 4.0);
             expectEquals (pattern::nearestLength (0.1), 0.125);
+        }
+
+        beginTest ("notes recorded on the audio thread reach the message thread whole and in order");
+        {
+            // A second thread records notes, as the audio thread does, while this one takes
+            // them, as the engine's timer does. A note that doesn't fit in the queue is
+            // counted, never lost silently. The pattern number carries each note's place in
+            // the sequence. In a ThreadSanitizer build this also checks the queue for data races.
+            constexpr int numNotes = 20000;
+            LiveRecorder recorder;
+            std::atomic<bool> finished { false };
+            std::thread audio ([&]
+            {
+                for (int i = 0; i < numNotes; ++i)
+                    recorder.noteOn (i, 0.0, 16, 60, 1 + i % 127, true);
+                finished = true;
+            });
+
+            std::vector<LiveRecorder::Note> taken;
+            auto take = [&]
+            {
+                for (const auto& note : recorder.takeAll())
+                    taken.push_back (note);
+            };
+            while (! finished)
+                take();
+            audio.join();
+            take();
+
+            expectEquals ((int) taken.size() + (int) recorder.overflows.load(), numNotes, "every note taken or counted as lost");
+            bool inOrder = true, whole = true;
+            for (size_t i = 0; i < taken.size(); ++i)
+            {
+                inOrder = inOrder && (i == 0 || taken[i].pattern > taken[i - 1].pattern);
+                whole = whole && taken[i].note == 60 && taken[i].velocity == 1 + taken[i].pattern % 127;
+            }
+            expect (inOrder, "notes arrive in the order they were played");
+            expect (whole, "every note arrives with its own values");
         }
 
         beginTest ("quantize pulls nudges toward the grid by its strength");
