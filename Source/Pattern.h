@@ -71,8 +71,8 @@ namespace pattern
         int velocity = 100;     // 1..127
         double length = 1.0;    // in steps, 0.125..128, or infinite
         int nudge = 0;          // -23..23 in 1/24ths of a step
-        TrigCondition condition;
-        Retrig retrig;
+        TrigCondition condition {};
+        Retrig retrig {};
 
         bool operator== (const Trig& o) const
         {

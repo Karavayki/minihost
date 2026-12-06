@@ -469,7 +469,7 @@ public:
             const double stepLength = 48000.0 * 60.0 / 92.5 / 4.0; // 7783.78 samples
             expect (starts.size() >= 10);
             for (size_t k = 0; k < starts.size(); ++k)
-                expect (std::abs ((double) starts[k] - std::ceil (k * stepLength)) <= 1.0,
+                expect (std::abs ((double) starts[k] - std::ceil ((double) k * stepLength)) <= 1.0,
                         "step " + String ((int) k + 1) + " at " + String (starts[k]));
         }
     }

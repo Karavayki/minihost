@@ -421,10 +421,10 @@ public:
 
                 auto& project = engine.patternProject();
                 for (int step = 0; step < 16; step += 2)
-                    project.patterns[0].trigs[(size_t) step] = { true, 48 + step, 110 };
-                project.patterns[0].trigs[6].retrig = { true, 12, 2.0, -64 };
+                    project.patterns[0].trigs[(size_t) step] = { .on = true, .note = 48 + step, .velocity = 110 };
+                project.patterns[0].trigs[6].retrig = { .on = true, .rateIndex = 12, .length = 2.0, .fade = -64 };
                 project.patterns[1].length = 8;
-                project.patterns[1].trigs[0] = { true, 72, 120, 4.0 };
+                project.patterns[1].trigs[0] = { .on = true, .note = 72, .velocity = 120, .length = 4.0 };
                 project.chain = { 0, 1 };
                 engine.patternsChanged();
 

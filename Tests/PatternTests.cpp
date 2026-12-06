@@ -186,8 +186,8 @@ public:
             p.length = 24; p.speedIndex = 6; p.changeLength = 32; p.bpm = 133.5; p.swing = 66; p.chance = 70;
             auto& t = p.trigs[3];
             t.on = true; t.note = 107; t.velocity = 33; t.length = infinite; t.nudge = -7;
-            t.condition = { Condition::ratio, 50, 2, 5 };
-            t.retrig = { true, 14, 2.0, -100 };
+            t.condition = { .type = Condition::ratio, .a = 2, .b = 5 };
+            t.retrig = { .on = true, .rateIndex = 14, .length = 2.0, .fade = -100 };
             project.patterns[40].trigs[63].on = true;
             project.chain = { 17, 40, 17 };
 
@@ -205,16 +205,16 @@ public:
         beginTest ("changes are described as before and after, for the log");
         {
             Pattern before;
-            before.trigs[12] = { true, 60, 100 };
+            before.trigs[12] = { .on = true, .note = 60, .velocity = 100 };
             auto after = before;
             expect (describeChanges (before, after).isEmpty(), "no change, nothing to say");
 
             after.swing = 66;
             after.bpm = 130.0;
-            after.trigs[0] = { true, 62, 90 };
+            after.trigs[0] = { .on = true, .note = 62, .velocity = 90 };
             after.trigs[12].note = 67;
             after.trigs[12].velocity = 55;
-            after.trigs[12].condition = { Condition::ratio, 50, 1, 4 };
+            after.trigs[12].condition = { .type = Condition::ratio, .a = 1, .b = 4 };
             after.trigs[12].retrig.on = true;
             const auto text = describeChanges (before, after).joinIntoString ("; ");
             for (auto expected : { "tempo Same -> 130", "swing 50% -> 66%", "step 1 added: D3, velocity 90",
@@ -305,7 +305,7 @@ public:
                 rig.trig (0, 1, 64).length = 0.25;
                 rig.trig (0, 5, 67).nudge = 11;
                 auto& r = rig.trig (0, 7, 70);
-                r.retrig = { true, 11, 2.0, -64 };
+                r.retrig = { .on = true, .rateIndex = 11, .length = 2.0, .fade = -64 };
                 rig.trig (0, 10, 72).length = infinite;
             };
 
@@ -390,19 +390,19 @@ public:
         {
             Rig rig;
             auto& t = rig.trig (0, 0);
-            t.retrig = { true, 12, 1.0, -128 }; // 1/32 over one step, fading out
+            t.retrig = { .on = true, .rateIndex = 12, .length = 1.0, .fade = -128 }; // 1/32 over one step, fading out
             rig.start();
             const auto ons = onsOnly (rig.run (stepSamples));
             expect (ons.size() == 2 && ons[0].at == 0 && ons[1].at == 3000, describe (ons));
             expect (ons.size() == 2 && ons[0].velocity == 100 && ons[1].velocity == 50, "fade");
 
             Rig triplets;
-            triplets.trig (0, 0).retrig = { true, 8, 4.0, 0 }; // 1/12 over four steps
+            triplets.trig (0, 0).retrig = { .on = true, .rateIndex = 8, .length = 4.0 }; // 1/12 over four steps
             triplets.start();
             expect (onTimes (triplets.run (4 * stepSamples)) == std::vector<int64> { 0, 8000, 16000 }, "triplet retrigs");
 
             Rig untilNext;
-            untilNext.trig (0, 0).retrig = { true, 9, infinite, 0 };
+            untilNext.trig (0, 0).retrig = { .on = true, .rateIndex = 9, .length = infinite };
             untilNext.trig (0, 3, 64);
             untilNext.start();
             expect (onTimes (untilNext.run (4 * stepSamples)) == std::vector<int64> { 0, 6000, 12000, 18000 }, "infinite: until the next trig");
@@ -437,7 +437,7 @@ public:
             rig.project.patterns[0].length = 4;
             rig.trig (0, 0, 60).condition.type = Condition::first;
             rig.trig (0, 1, 61).condition.type = Condition::notFirst;
-            rig.trig (0, 2, 62).condition = { Condition::ratio, 50, 1, 2 };
+            rig.trig (0, 2, 62).condition = { .type = Condition::ratio, .a = 1, .b = 2 };
             rig.trig (0, 3, 63).condition.type = Condition::pre; // follows step 3's A:B
             rig.start();
 
@@ -533,7 +533,7 @@ public:
             auto& p = rig.project.patterns[0];
             p.length = 64;
             for (int step = 0; step < 64; ++step)
-                rig.trig (0, step).retrig = { true, 16, 1.0, 0 }; // 1/80: 5 notes per step, 320 per pass
+                rig.trig (0, step).retrig = { .on = true, .rateIndex = 16, .length = 1.0 }; // 1/80: 5 notes per step, 320 per pass
             rig.start();
             rig.run (2 * 64 * stepSamples, [] { return 2 * 64 * stepSamples; }); // two passes in one huge block
             expectEquals ((int) rig.player.droppedEvents.load(), 640 - 512, "the block holds 512 notes");
@@ -612,7 +612,7 @@ public:
             StepSequencer seq;
             seq.prepareToPlay (rate, 512);
             Project project;
-            project.patterns[0].trigs[0] = { true, 72, 99 };
+            project.patterns[0].trigs[0] = { .on = true, .note = 72, .velocity = 99 };
             seq.patternPlayer().setProject (project);
             seq.mode = (int) StepSequencer::Mode::pattern;
             seq.playing = true;
@@ -634,7 +634,7 @@ public:
             StepSequencer seq;
             seq.prepareToPlay (rate, 512);
             Project project;
-            project.patterns[0].trigs[0] = { true, 72, 99, infinite };
+            project.patterns[0].trigs[0] = { .on = true, .note = 72, .velocity = 99, .length = infinite };
             seq.patternPlayer().setProject (project);
             seq.mode = (int) StepSequencer::Mode::pattern;
             seq.playing = true;
@@ -667,7 +667,7 @@ public:
                 HostEngine engine (options);
                 engine.sequencer().mode = (int) StepSequencer::Mode::pattern;
                 engine.sequencer().patternPlayer().requestedPattern = 21;
-                engine.patternProject().patterns[21].trigs[5] = { true, 99, 44 };
+                engine.patternProject().patterns[21].trigs[5] = { .on = true, .note = 99, .velocity = 44 };
                 engine.patternProject().chain = { 21, 3 };
                 engine.patternsChanged();
                 engine.saveSession();

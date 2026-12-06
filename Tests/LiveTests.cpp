@@ -55,6 +55,15 @@ namespace
 
     MidiMessage on (int note, int velocity = 100) { return MidiMessage::noteOn (1, note, (uint8) velocity); }
     MidiMessage off (int note)                    { return MidiMessage::noteOff (1, note); }
+
+    // The first sample on the left channel that isn't silent, or -1
+    int firstSound (const AudioBuffer<float>& buffer)
+    {
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+            if (! exactlyEqual (buffer.getSample (0, i), 0.0f))
+                return i;
+        return -1;
+    }
 }
 
 //==============================================================================
@@ -184,8 +193,8 @@ public:
                     transport.advance (block);
                     click.processBlock (buffer, midi);
                     if (at > 12000 && firstSoundAfterBeatOne < 0)
-                        for (int i = 0; i < block; ++i)
-                            if (buffer.getSample (0, i) != 0.0f) { firstSoundAfterBeatOne = at + i; break; }
+                        if (const int sample = firstSound (buffer); sample >= 0)
+                            firstSoundAfterBeatOne = at + sample;
                 }
                 expectEquals ((int) click.clicks.load(), 8, "eight beats in two 4/4 bars' time");
                 expectEquals ((int) click.accents.load(), perBar == 4 ? 2 : 3);

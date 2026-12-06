@@ -6,6 +6,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# MiniHost's own code builds with JUCE's recommended warnings for the compiler. This
+# option makes them errors. It's off by default, so a newer compiler's new warnings
+# can't stop anyone's build; the presets in CMakePresets.json turn it on.
+option(MINIHOST_WERROR "Treat warnings in MiniHost's own code as errors" OFF)
+
 # JUCE is vendored as a git checkout (tag 8.0.15) in external/JUCE. Its headers are
 # system headers to our code, so their warnings don't show up among ours.
 add_subdirectory(external/JUCE SYSTEM)
@@ -45,7 +50,8 @@ juce_add_gui_app(MiniHost
     PRODUCT_NAME "MiniHost"
     COMPANY_NAME "MiniHost")
 
-target_sources(MiniHost PRIVATE Source/Main.cpp ${MINIHOST_CORE_SOURCES})
+set(MINIHOST_APP_SOURCES Source/Main.cpp ${MINIHOST_CORE_SOURCES})
+target_sources(MiniHost PRIVATE ${MINIHOST_APP_SOURCES})
 
 target_compile_definitions(MiniHost PRIVATE
     ${MINIHOST_DEFINES}
@@ -68,6 +74,7 @@ if(MINIHOST_BUILD_TESTS)
     set(FIXTURE_DIR ${CMAKE_BINARY_DIR}/test-plugins)
     foreach(kind Crash Hang)
         add_library(Fixture${kind} MODULE Tests/fixtures/${kind}Plugin.c)
+        target_link_libraries(Fixture${kind} PRIVATE juce::juce_recommended_warning_flags)
         set_target_properties(Fixture${kind} PROPERTIES
             PREFIX ""
             OUTPUT_NAME "${kind}Test"
@@ -77,6 +84,7 @@ if(MINIHOST_BUILD_TESTS)
     # LV2 bundle with three broken plugins: crashes on instantiate, hangs in run(), outputs NaN
     set(LV2_FIXTURE_BUNDLE ${FIXTURE_DIR}/lv2/minihost-fixtures.lv2)
     add_library(FixtureLv2 MODULE Tests/fixtures/Lv2Fixtures.c)
+    target_link_libraries(FixtureLv2 PRIVATE juce::juce_recommended_warning_flags)
     set_target_properties(FixtureLv2 PROPERTIES
         PREFIX ""
         OUTPUT_NAME "fixtures"
@@ -86,15 +94,16 @@ if(MINIHOST_BUILD_TESTS)
 
     juce_add_console_app(MiniHostTests PRODUCT_NAME "MiniHostTests")
 
-    target_sources(MiniHostTests PRIVATE
+    set(MINIHOST_TEST_SOURCES
         Tests/TestMain.cpp
         Tests/UnitTests.cpp
         Tests/PatternTests.cpp
         Tests/LiveTests.cpp
         Tests/EditingTests.cpp
         Tests/IntegrationTests.cpp
-        Tests/GuiE2ETests.cpp
-        ${MINIHOST_CORE_SOURCES})
+        Tests/GuiE2ETests.cpp)
+
+    target_sources(MiniHostTests PRIVATE ${MINIHOST_TEST_SOURCES} ${MINIHOST_CORE_SOURCES})
 
     target_include_directories(MiniHostTests PRIVATE Source Tests)
 
@@ -124,8 +133,17 @@ if(MINIHOST_BUILD_TESTS)
 
     # Outer limits only: the test runner gives up on a stuck test section after 240 s,
     # and on a UI frozen for 30 s during the GUI test.
-    set_tests_properties(unit        PROPERTIES TIMEOUT 120)
-    set_tests_properties(integration PROPERTIES TIMEOUT 900)
-    set_tests_properties(gui_e2e     PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE)
-    set_tests_properties(app_smoke   PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE DEPENDS gui_e2e)
+    set_tests_properties(unit        PROPERTIES TIMEOUT 120 LABELS unit)
+    set_tests_properties(integration PROPERTIES TIMEOUT 900 LABELS integration)
+    set_tests_properties(gui_e2e     PROPERTIES TIMEOUT 600 LABELS gui RUN_SERIAL TRUE)
+    set_tests_properties(app_smoke   PROPERTIES TIMEOUT 120 LABELS smoke RUN_SERIAL TRUE DEPENDS gui_e2e)
+endif()
+
+#==============================================================================
+# Warnings as errors, for MiniHost's own sources only: JUCE's sources compile into the
+# same targets, and their warnings are JUCE's to fix.
+if(MINIHOST_WERROR AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    set_source_files_properties(${MINIHOST_APP_SOURCES} ${MINIHOST_TEST_SOURCES}
+        Tests/fixtures/CrashPlugin.c Tests/fixtures/HangPlugin.c Tests/fixtures/Lv2Fixtures.c
+        PROPERTIES COMPILE_OPTIONS -Werror)
 endif()

@@ -703,8 +703,8 @@ public:
             if (v1File != nullptr && newFile != nullptr && upgradedFile != nullptr)
             {
                 for (int i = 0; i < newFile->getNumAttributes(); ++i)
-                    if (const auto& name = newFile->getAttributeName (i); ! v1File->hasAttribute (name))
-                        expectEquals (upgradedFile->getStringAttribute (name), newFile->getAttributeValue (i), "saved " + name);
+                    if (const auto& attribute = newFile->getAttributeName (i); ! v1File->hasAttribute (attribute))
+                        expectEquals (upgradedFile->getStringAttribute (attribute), newFile->getAttributeValue (i), "saved " + attribute);
                 for (auto* element : newFile->getChildIterator())
                 {
                     if (v1File->getChildByName (element->getTagName()) != nullptr)

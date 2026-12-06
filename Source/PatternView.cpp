@@ -499,7 +499,7 @@ void PatternView::setUpEditRow()
         button->setRadioGroupId (1003);
         button->setClickingTogglesState (true);
         button->setColour (TextButton::buttonOnColourId, Colour (0xff4a6a8a));
-        button->onClick = [this, s = s] { setScope (s); };
+        button->onClick = [this, s] { setScope (s); };
         addAndMakeVisible (button);
     }
 

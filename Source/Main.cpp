@@ -78,11 +78,11 @@ private:
     class MainWindow final : public juce::DocumentWindow
     {
     public:
-        explicit MainWindow (HostEngine& engine)
+        explicit MainWindow (HostEngine& hostEngine)
             : DocumentWindow ("MiniHost", juce::Colour (0xff23272e), DocumentWindow::allButtons)
         {
             setUsingNativeTitleBar (true);
-            setContentOwned (new MainComponent (engine), true);
+            setContentOwned (new MainComponent (hostEngine), true);
             setResizable (true, true);
             setResizeLimits (720, 640, 1600, 1200);
             centreWithSize (getWidth(), getHeight());

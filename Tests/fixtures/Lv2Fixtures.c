@@ -66,7 +66,10 @@ static const LV2_Descriptor descriptors[] = {
     { "urn:minihost:test:nan",   make,       connect, nothing, run_nan,  nothing, cleanup, ext },
 };
 
-__attribute__((visibility ("default"))) const LV2_Descriptor* lv2_descriptor (uint32_t index)
+// The entry point an LV2 host looks up
+__attribute__((visibility ("default"))) const LV2_Descriptor* lv2_descriptor (uint32_t index);
+
+const LV2_Descriptor* lv2_descriptor (uint32_t index)
 {
     return index < 3 ? &descriptors[index] : 0;
 }
