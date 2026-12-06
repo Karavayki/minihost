@@ -252,7 +252,8 @@ cmake --workflow --preset coverage   # line coverage, written to build-cov/cover
 ```
 
 They need `clang`, `clang-tidy`, `cppcheck`, `codespell` and `gcovr`, and for
-RealtimeSanitizer `libclang-rt-21-dev`.
+RealtimeSanitizer `libclang-rt-21-dev`. [docs/coding-standards.md](docs/coding-standards.md)
+says what each one checks.
 
 ## Code
 
@@ -286,6 +287,7 @@ RealtimeSanitizer `libclang-rt-21-dev`.
 | `Source/Log.*` | Logging, the crash handler and the UI stall watchdog |
 | `Source/Main.cpp` | Program entry, command-line options |
 | `Tests/` | Test suites, deliberately broken plugins, a session saved by MiniHost 1.0.0, and the smoke test script |
+| `docs/coding-standards.md` | The rules the code, tests and documents follow, and the checks that enforce them |
 | `docs/v2-sequencer-plan.md` | The plan the Pattern sequencer was built to, in three phases |
 
 Command-line options, mainly for testing: `--data-dir <dir>` keeps settings, session and log

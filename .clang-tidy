@@ -1,4 +1,5 @@
-# clang-tidy checks for MiniHost's own code. Every check turned off says why.
+# clang-tidy checks for MiniHost's own code. docs/coding-standards.md has the rules these
+# enforce. Every check turned off says why.
 Checks:
   - -*
   - clang-analyzer-*
