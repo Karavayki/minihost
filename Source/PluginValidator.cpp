@@ -8,6 +8,53 @@ using namespace juce;
 
 namespace
 {
+    // Two overlapping notes, both released before the silent second half of the test
+    void addTestNotes (MidiBuffer& midi, int block, int numBlocks)
+    {
+        if (block == 0)
+            midi.addEvent (MidiMessage::noteOn (1, 60, (uint8) 100), 0);
+
+        if (block == numBlocks / 10)
+            midi.addEvent (MidiMessage::noteOn (1, 64, (uint8) 80), 100);
+
+        if (block == numBlocks * 4 / 10)
+        {
+            midi.addEvent (MidiMessage::noteOff (1, 60), 0);
+            midi.addEvent (MidiMessage::noteOff (1, 64), 1);
+        }
+    }
+
+    // A 440 Hz sine into the first numChannels channels, continuing from phase
+    void writeSine (AudioBuffer<float>& buffer, int numChannels, double sampleRate, double& phase)
+    {
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+        {
+            const auto value = 0.5f * (float) std::sin (phase);
+            phase += MathConstants<double>::twoPi * 440.0 / sampleRate;
+            for (int ch = 0; ch < numChannels; ++ch)
+                buffer.setSample (ch, i, value);
+        }
+    }
+
+    // Raises peak to the loudest finite sample in the first numChannels channels, and
+    // returns how many samples weren't finite
+    int64 checkOutput (const AudioBuffer<float>& buffer, int numChannels, float& peak)
+    {
+        int64 nonFinite = 0;
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            for (int i = 0; i < buffer.getNumSamples(); ++i)
+            {
+                const auto value = buffer.getSample (ch, i);
+                if (std::isfinite (value))
+                    peak = jmax (peak, std::abs (value));
+                else
+                    ++nonFinite;
+            }
+        }
+        return nonFinite;
+    }
+
     // One test round on a fresh instance. Runs in the helper process: a crash or
     // hang in here is caught by the parent watching it.
     String testOnce (AudioPluginFormatManager& formats, const PluginDescription& d,
@@ -29,7 +76,7 @@ namespace
 
         AudioBuffer<float> buffer (jmax (1, ins, outs), blockSize);
         MidiBuffer midi;
-        int64 badSamples = 0;
+        int64 nonFinite = 0;
         double phase = 0.0;
 
         for (int block = 0; block < numBlocks; ++block)
@@ -38,41 +85,14 @@ namespace
             midi.clear();
 
             if (sendNotes)
-            {
-                if (block == 0)                 midi.addEvent (MidiMessage::noteOn (1, 60, (uint8) 100), 0);
-                if (block == numBlocks / 10)    midi.addEvent (MidiMessage::noteOn (1, 64, (uint8) 80), 100);
-                if (block == numBlocks * 4 / 10)
-                {
-                    midi.addEvent (MidiMessage::noteOff (1, 60), 0);
-                    midi.addEvent (MidiMessage::noteOff (1, 64), 1);
-                }
-            }
+                addTestNotes (midi, block, numBlocks);
 
             // A sine into every input for the first half, then silence to exercise tails
             if (block < numBlocks / 2)
-            {
-                for (int i = 0; i < blockSize; ++i)
-                {
-                    const auto value = 0.5f * (float) std::sin (phase);
-                    phase += MathConstants<double>::twoPi * 440.0 / sampleRate;
-                    for (int ch = 0; ch < ins; ++ch)
-                        buffer.setSample (ch, i, value);
-                }
-            }
+                writeSine (buffer, ins, sampleRate, phase);
 
             plugin->processBlock (buffer, midi);
-
-            for (int ch = 0; ch < outs; ++ch)
-            {
-                for (int i = 0; i < blockSize; ++i)
-                {
-                    const auto value = buffer.getSample (ch, i);
-                    if (std::isfinite (value))
-                        peak = jmax (peak, std::abs (value));
-                    else
-                        ++badSamples;
-                }
-            }
+            nonFinite += checkOutput (buffer, outs, peak);
         }
 
         // Saving and restoring state is a common place for plugins to crash
@@ -82,9 +102,9 @@ namespace
             plugin->setStateInformation (state.getData(), (int) state.getSize());
 
         plugin->releaseResources();
-        plugin.reset();
+        plugin = nullptr;
 
-        return badSamples > 0 ? "nan " + String (badSamples) + " non-finite output samples" : String ("ok");
+        return nonFinite > 0 ? "nan " + String (nonFinite) + " non-finite output samples" : String ("ok");
     }
 
     // Two rounds with different settings: intermittent bugs such as heap
@@ -176,86 +196,69 @@ namespace
     // Tests one share of the plugins, one helper process at a time. When a
     // helper crashes or hangs, the plugin it was on fails and a new helper
     // carries on with the next one.
-    void runLane (const Array<PluginDescription>& plugins, const String& tag, int totalPlugins, SharedResults& shared,
-                  const std::function<bool()>& shouldExit, const PluginValidator::Progress& progress)
+    class Lane
     {
-        const auto tempDir = File::getSpecialLocation (File::tempDirectory);
-        const auto listFile = tempDir.getChildFile (tag + ".xml");
-        const auto exe = File::getSpecialLocation (File::currentExecutableFile).getFullPathName();
-        const int total = plugins.size();
-
-        XmlElement listXml ("LIST");
-        for (auto& d : plugins)
-            listXml.addChildElement (d.createXml().release());
-        listXml.writeTo (listFile);
-
-        auto record = [&] (int index, ValidationOutcome outcome)
+    public:
+        Lane (const Array<PluginDescription>& share, String laneTag, int numPluginsInAllLanes,
+              SharedResults& sharedResults, const std::function<bool()>& exitRequested,
+              const PluginValidator::Progress& progressCallback)
+            : plugins (share), tag (std::move (laneTag)), totalPlugins (numPluginsInAllLanes), shared (sharedResults),
+              shouldExit (exitRequested), progress (progressCallback)
         {
-            const ScopedLock sl (shared.lock);
-            shared.outcomes[plugins.getReference (index).createIdentifierString()] = std::move (outcome);
-        };
+        }
 
-        int next = 0;
-        while (next < total && ! shouldExit())
+        void run()
         {
-            const auto run = String (++shared.helperRuns);
-            const auto resultFile = tempDir.getChildFile (tag + "-" + run + ".txt");
-            const auto helperLog = tempDir.getChildFile (tag + "-" + run + ".log");
+            XmlElement listXml ("LIST");
+            for (const auto& d : plugins)
+                listXml.addChildElement (d.createXml().release());
+            listXml.writeTo (listFile);
+
+            while (next < plugins.size() && ! shouldExit())
+                if (! runHelper())
+                    break;
+
+            listFile.deleteFile();
+        }
+
+    private:
+        // Runs one helper process, starting at the next untested plugin, until it
+        // exits, hangs or is stopped. False if the helper couldn't be started.
+        bool runHelper()
+        {
+            const auto runNumber = String (++shared.helperRuns);
+            resultFile = tempDir.getChildFile (tag + "-" + runNumber + ".txt");
+            const auto helperLog = tempDir.getChildFile (tag + "-" + runNumber + ".log");
+            const auto exe = File::getSpecialLocation (File::currentExecutableFile).getFullPathName();
 
             ChildProcess helper;
             if (! helper.start (StringArray { exe, "--validate", listFile.getFullPathName(), String (next),
                                               resultFile.getFullPathName(), helperLog.getFullPathName() }, 0))
             {
                 mlog::error ("validate: couldn't start the helper process");
-                break;
+                return false;
             }
 
-            int current = -1; // the plugin the helper is on: BEGIN seen, END not yet
-            int linesRead = 0;
-            bool helperStarted = false;
-            auto lastProgress = Time::getMillisecondCounter();
+            current = -1;
+            linesRead = 0;
+            helperStarted = false;
+            lastProgress = Time::getMillisecondCounter();
+            watch (helper);
 
-            auto readResults = [&]
-            {
-                auto lines = StringArray::fromLines (resultFile.loadFileAsString());
-                lines.removeEmptyStrings();
+            // Copy the helper's log into ours so everything is in one place
+            for (const auto& line : StringArray::fromLines (helperLog.loadFileAsString()))
+                if (line.isNotEmpty())
+                    mlog::write ("CHILD", line);
 
-                for (int n = linesRead; n < lines.size(); ++n)
-                {
-                    const auto& line = lines[n];
-                    const auto index = line.fromFirstOccurrenceOf (" ", false, false).getIntValue();
-                    if (! isPositiveAndBelow (index, total))
-                        continue;
+            helperLog.deleteFile();
+            resultFile.deleteFile();
+            return true;
+        }
 
-                    if (line.startsWith ("BEGIN "))
-                    {
-                        current = index;
-                        helperStarted = true;
-                        if (progress)
-                            progress (shared.started++, totalPlugins, plugins.getReference (index).name);
-                    }
-                    else if (line.startsWith ("END "))
-                    {
-                        const auto result = line.fromFirstOccurrenceOf (" ", false, false).fromFirstOccurrenceOf (" ", false, false);
-                        record (index, { result.upToFirstOccurrenceOf (" ", false, false), result.fromFirstOccurrenceOf (" ", false, false) });
-                        current = -1;
-                        next = index + 1;
-                    }
-
-                    lastProgress = Time::getMillisecondCounter();
-                }
-
-                linesRead = lines.size();
-            };
-
-            auto fail = [&] (const String& status, const String& detail)
-            {
-                const auto& d = plugins.getReference (current);
-                record (current, { status, detail });
-                mlog::error ("validate: " + d.pluginFormatName + " '" + d.name + "' " + status + " (" + detail + ")");
-                next = current + 1;
-            };
-
+        // Reads the helper's results as they come, until it exits, stops responding
+        // or the validation is stopped
+        void watch (ChildProcess& helper)
+        {
             for (;;)
             {
                 const bool exited = helper.waitForProcessToFinish (50);
@@ -263,54 +266,128 @@ namespace
 
                 if (exited)
                 {
-                    const auto exitCode = (int) helper.getExitCode();
-                    if (current >= 0)
-                    {
-                        fail ("crashed", "helper died (exit " + String (exitCode) + ")");
-                    }
-                    else if (exitCode != 0 && ! helperStarted)
-                    {
-                        mlog::error ("validate: helper failed before testing anything (exit " + String (exitCode) + "), giving up");
-                        next = total;
-                    }
-                    break;
+                    helperExited ((int) helper.getExitCode());
+                    return;
                 }
 
-                const auto limit = (uint32) (helperStarted ? PluginValidator::perPluginTimeoutMs.load()
-                                                           : PluginValidator::startupTimeoutMs.load());
-                if (Time::getMillisecondCounter() - lastProgress > limit)
+                if (const auto limit = getTimeLimitMs(); Time::getMillisecondCounter() - lastProgress > limit)
                 {
                     helper.kill();
-                    if (current >= 0)
-                    {
-                        fail ("hung", "no response for " + String (limit / 1000) + " s");
-                    }
-                    else
-                    {
-                        mlog::error ("validate: helper stuck while starting, giving up");
-                        next = total;
-                    }
-                    break;
+                    helperHung (limit);
+                    return;
                 }
 
                 if (shouldExit())
                 {
                     helper.kill();
-                    break;
+                    return;
                 }
             }
-
-            // Copy the helper's log into ours so everything is in one place
-            for (auto& line : StringArray::fromLines (helperLog.loadFileAsString()))
-                if (line.isNotEmpty())
-                    mlog::write ("CHILD", line);
-
-            helperLog.deleteFile();
-            resultFile.deleteFile();
         }
 
-        listFile.deleteFile();
-    }
+        void helperExited (int exitCode)
+        {
+            if (current >= 0)
+            {
+                fail ("crashed", "helper died (exit " + String (exitCode) + ")");
+            }
+            else if (exitCode != 0 && ! helperStarted)
+            {
+                mlog::error ("validate: helper failed before testing anything (exit " + String (exitCode) + "), giving up");
+                next = plugins.size();
+            }
+        }
+
+        void helperHung (uint32 limitMs)
+        {
+            if (current >= 0)
+            {
+                fail ("hung", "no response for " + String (limitMs / 1000) + " s");
+            }
+            else
+            {
+                mlog::error ("validate: helper stuck while starting, giving up");
+                next = plugins.size();
+            }
+        }
+
+        // How long the helper may go without reporting: loading the plugin list and
+        // the first plugin takes longer than moving on to the next one
+        uint32 getTimeLimitMs() const
+        {
+            return (uint32) (helperStarted ? PluginValidator::perPluginTimeoutMs.load()
+                                           : PluginValidator::startupTimeoutMs.load());
+        }
+
+        void readResults()
+        {
+            auto lines = StringArray::fromLines (resultFile.loadFileAsString());
+            lines.removeEmptyStrings();
+
+            for (int n = linesRead; n < lines.size(); ++n)
+                readLine (lines[n]);
+
+            linesRead = lines.size();
+        }
+
+        // "BEGIN n" before the helper tests plugin n, "END n <status> <detail>" after
+        void readLine (const String& line)
+        {
+            const auto afterKeyword = line.fromFirstOccurrenceOf (" ", false, false);
+            const auto index = afterKeyword.getIntValue();
+            if (! isPositiveAndBelow (index, plugins.size()))
+                return;
+
+            if (line.startsWith ("BEGIN "))
+            {
+                current = index;
+                helperStarted = true;
+                if (progress)
+                    progress (shared.started++, totalPlugins, plugins.getReference (index).name);
+            }
+            else if (line.startsWith ("END "))
+            {
+                const auto result = afterKeyword.fromFirstOccurrenceOf (" ", false, false);
+                record (index, { .status = result.upToFirstOccurrenceOf (" ", false, false), .detail = result.fromFirstOccurrenceOf (" ", false, false) });
+                current = -1;
+                next = index + 1;
+            }
+
+            lastProgress = Time::getMillisecondCounter();
+        }
+
+        // The plugin the helper was on failed; the next helper starts after it
+        void fail (const String& status, const String& detail)
+        {
+            const auto& d = plugins.getReference (current);
+            record (current, { .status = status, .detail = detail });
+            mlog::error ("validate: " + d.pluginFormatName + " '" + d.name + "' " + status + " (" + detail + ")");
+            next = current + 1;
+        }
+
+        void record (int index, ValidationOutcome outcome)
+        {
+            const ScopedLock sl (shared.lock);
+            shared.outcomes[plugins.getReference (index).createIdentifierString()] = std::move (outcome);
+        }
+
+        const Array<PluginDescription>& plugins;
+        const String tag;
+        const int totalPlugins;
+        SharedResults& shared;
+        const std::function<bool()>& shouldExit;
+        const PluginValidator::Progress& progress;
+
+        const File tempDir { File::getSpecialLocation (File::tempDirectory) };
+        const File listFile { tempDir.getChildFile (tag + ".xml") };
+        File resultFile;
+
+        int next = 0;          // the first plugin not yet tested
+        int current = -1;      // the plugin the helper is on: BEGIN seen, END not yet
+        int linesRead = 0;     // of the helper's result file
+        bool helperStarted = false;
+        uint32 lastProgress = 0;
+    };
 
     // Runs one lane on its own thread, so lanes can wait on their helpers side by side
     class LaneThread final : public Thread
@@ -354,7 +431,7 @@ std::map<String, ValidationOutcome> PluginValidator::validate (const Array<Plugi
         const auto laneTag = tag + "-" + String (lane);
         lanes.add (new LaneThread (lane + 1, [&share, laneTag, &plugins, &shared, &shouldExit, &progress]
         {
-            runLane (share, laneTag, plugins.size(), shared, shouldExit, progress);
+            Lane (share, laneTag, plugins.size(), shared, shouldExit, progress).run();
         }))->startThread();
     }
 

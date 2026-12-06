@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <algorithm>
 
 // Test-runs plugins in helper processes before MiniHost offers them.
 //
@@ -46,10 +47,7 @@ public:
     bool contains (const juce::String& id) const
     {
         const juce::ScopedLock sl (lock);
-        for (auto& e : entries)
-            if (e.id == id)
-                return true;
-        return false;
+        return std::ranges::any_of (entries, [&id] (const Entry& e) { return e.id == id; });
     }
 
     void add (const juce::PluginDescription& d, const juce::String& reason)

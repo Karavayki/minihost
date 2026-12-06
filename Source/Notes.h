@@ -13,8 +13,8 @@ namespace notes
         int lowest, highest;
     };
 
-    constexpr Range simpleRange { 24, 84 };   // C0..C5, the Simple sequencer
-    constexpr Range patternRange { 24, 108 }; // C0..C7, the Pattern sequencer
+    constexpr Range simpleRange { .lowest = 24, .highest = 84 };   // C0..C5, the Simple sequencer
+    constexpr Range patternRange { .lowest = 24, .highest = 108 }; // C0..C7, the Pattern sequencer
 
     constexpr int lowest = simpleRange.lowest;
     constexpr int highest = simpleRange.highest;

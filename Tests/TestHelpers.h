@@ -2,6 +2,8 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_events/juce_events.h>
+
+#include <utility>
 #include "Log.h"
 
 namespace testutil
@@ -37,7 +39,7 @@ namespace testutil
         {
             if (done())
                 return true;
-            if ((int) (juce::Time::getMillisecondCounter() - start) > timeoutMs)
+            if (std::cmp_greater (juce::Time::getMillisecondCounter() - start, timeoutMs))
                 return false;
 
             const auto activity = mlog::getActivity();
@@ -81,29 +83,29 @@ namespace testutil
                                                               const juce::StringArray& preferred, bool allowAny = true)
     {
         const auto types = list.getTypes();
-        for (auto& name : preferred)
-            for (auto format : { "VST3", "LV2" })
-                for (auto& d : types)
+        for (const auto& name : preferred)
+            for (const auto* format : { "VST3", "LV2" })
+                for (const auto& d : types)
                     if (d.isInstrument == instrument && d.pluginFormatName == format && d.name.equalsIgnoreCase (name))
                         return d;
 
         if (allowAny)
-            for (auto& d : types)
+            for (const auto& d : types)
                 if (d.isInstrument == instrument)
                     return d;
 
         return std::nullopt;
     }
 
-    inline const juce::StringArray& preferredSynths()
+    const inline juce::StringArray& preferredSynths()
     {
-        static const juce::StringArray names { "Nekobi", "Kars" };
+        const static juce::StringArray names { "Nekobi", "Kars" };
         return names;
     }
 
-    inline const juce::StringArray& preferredEffects()
+    const inline juce::StringArray& preferredEffects()
     {
-        static const juce::StringArray names { "ZamDelay", "ZamVerb", "ZamCompX2", "ZaMaximX2" };
+        const static juce::StringArray names { "ZamDelay", "ZamVerb", "ZamCompX2", "ZaMaximX2" };
         return names;
     }
 }

@@ -14,12 +14,13 @@
     },
     {
       "name": "clang",
-      "displayName": "Release build with Clang, warnings as errors",
+      "displayName": "Release build with Clang, warnings as errors, and the static checks",
       "inherits": "release",
       "binaryDir": "${sourceDir}/build-clang",
       "cacheVariables": {
         "CMAKE_C_COMPILER": "clang",
-        "CMAKE_CXX_COMPILER": "clang++"
+        "CMAKE_CXX_COMPILER": "clang++",
+        "MINIHOST_STATIC_CHECKS": "ON"
       }
     }
   ],
@@ -37,10 +38,10 @@
     },
     {
       "name": "clang",
-      "displayName": "The unit tests",
+      "displayName": "The unit tests and the static checks",
       "inherits": "release",
       "configurePreset": "clang",
-      "filter": { "include": { "label": "^unit$" } }
+      "filter": { "include": { "label": "^(unit|static)$" } }
     }
   ],
   "workflowPresets": [

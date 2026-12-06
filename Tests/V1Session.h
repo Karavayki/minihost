@@ -31,14 +31,14 @@ namespace v1session
     };
 
     constexpr std::array<Step, 8> steps { {
-        { false, 36, 120, 36 },  // C1
-        { true,  61,  45, 60 },  // C#3 plays C3
-        { false, 44,  90, 43 },  // G#1 plays G1
-        { true,  70,  70, 69 },  // A#3 plays A3
-        { false, 52,  30, 52 },  // E2
-        { true,  79, 110, 79 },  // G4
-        { false, 50,  80, 50 },  // D2
-        { false, 84,  64, 84 },  // C5
+        { .on = false, .note = 36, .velocity = 120, .played = 36 },  // C1
+        { .on = true,  .note=61,  .velocity=45, .played = 60 },  // C#3 plays C3
+        { .on = false, .note = 44,  .velocity=90, .played = 43 },  // G#1 plays G1
+        { .on = true,  .note=70,  .velocity=70, .played = 69 },  // A#3 plays A3
+        { .on = false, .note = 52,  .velocity=30, .played = 52 },  // E2
+        { .on = true,  .note=79, .velocity = 110, .played = 79 },  // G4
+        { .on = false, .note = 50,  .velocity=80, .played = 50 },  // D2
+        { .on = false, .note = 84,  .velocity=64, .played = 84 },  // C5
     } };
 
     // The plugins in slots 0 to 2, and the settings changed from their defaults,
@@ -50,9 +50,9 @@ namespace v1session
         std::vector<std::pair<juce::String, juce::String>> changedParameters;
     };
 
-    inline const std::array<Plugin, 3> plugins { {
-        { "Nekobi",   false, { { "cutoff", "63" }, { "waveform", "1" } } },
-        { "ZamDelay", true,  { { "time", "333" }, { "drywet", "0.25" } } },
-        { "ZamComp",  false, { { "thr", "-18" }, { "rat", "2" } } },
+    const inline std::array<Plugin, 3> plugins { {
+        { .name = "Nekobi",   .bypassed=false, .changedParameters = { { "cutoff", "63" }, { "waveform", "1" } } },
+        { .name = "ZamDelay", .bypassed = true,  .changedParameters={ { "time", "333" }, { "drywet", "0.25" } } },
+        { .name = "ZamComp",  .bypassed=false, .changedParameters = { { "thr", "-18" }, { "rat", "2" } } },
     } };
 }

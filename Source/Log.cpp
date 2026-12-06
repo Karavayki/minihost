@@ -105,7 +105,7 @@ namespace mlog
         if (file != File())
         {
             file.getParentDirectory().createDirectory();
-            if (file.getSize() > 4 * 1024 * 1024)
+            if (file.getSize() > (int64) 4 * 1024 * 1024)
                 file.moveFileTo (file.withFileExtension ("log.old")); // keep one old log
 
             const ScopedLock sl (writeLock);
@@ -146,7 +146,7 @@ namespace mlog
                         + " [" + String ((int) getpid()) + ":" + currentThreadName() + "] " + level + " " + message;
 
         const ScopedLock sl (writeLock);
-        std::cerr << line << std::endl;
+        std::cerr << line << '\n';
         if (stream != nullptr)
         {
             stream->writeText (line + "\n", false, false, nullptr);

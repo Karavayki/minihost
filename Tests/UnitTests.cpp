@@ -1,4 +1,6 @@
 // Unit tests: fast, no plugins, no audio device.
+#include <algorithm>
+
 #include "TestHelpers.h"
 #include "StepSequencer.h"
 #include "SampleGuard.h"
@@ -13,7 +15,9 @@ namespace
     struct Event
     {
         int64 position;
-        enum Kind { on, off, allOff, clock, start, stop, other } kind;
+        enum class Kind { on, off, allOff, clock, start, stop, other };
+        using enum Kind;
+        Kind kind;
         int note, velocity, channel;
 
         bool operator== (const Event&) const = default;
@@ -21,8 +25,8 @@ namespace
 
     String describe (const Event& e)
     {
-        static const char* kinds[] = { "on", "off", "allOff", "clock", "start", "stop", "other" };
-        return String (e.position) + ":" + kinds[e.kind] + "(" + String (e.note) + "," + String (e.velocity)
+        static const char* const kinds[] = { "on", "off", "allOff", "clock", "start", "stop", "other" };
+        return String (e.position) + ":" + kinds[(size_t) e.kind] + "(" + String (e.note) + "," + String (e.velocity)
              + ",ch" + String (e.channel) + ")";
     }
 
@@ -51,7 +55,7 @@ namespace
             for (const auto meta : midi)
             {
                 const auto m = meta.getMessage();
-                Event e { position + meta.samplePosition, Event::other, m.getNoteNumber(), m.getVelocity(), m.getChannel() };
+                Event e { .position = position + meta.samplePosition, .kind = Event::other, .note = m.getNoteNumber(), .velocity = m.getVelocity(), .channel = m.getChannel() };
                 if (m.isNoteOn())             e.kind = Event::on;
                 else if (m.isNoteOff())       { e.kind = Event::off; e.velocity = 0; }
                 else if (m.isAllNotesOff())   { e.kind = Event::allOff; e.note = 0; e.velocity = 0; }
@@ -87,7 +91,7 @@ namespace
     std::vector<Event> only (Event::Kind kind, const std::vector<Event>& events)
     {
         std::vector<Event> result;
-        for (auto& e : events)
+        for (const auto& e : events)
             if (e.kind == kind)
                 result.push_back (e);
         return result;
@@ -107,7 +111,7 @@ namespace
         auto& seq = engine.sequencer();
         const auto& project = engine.patternProject();
         StringArray chain;
-        for (int index : project.chain)
+        for (const int index : project.chain)
             chain.add (pattern::patternName (index));
         const auto changedPatterns = std::count_if (project.patterns.begin(), project.patterns.end(),
                                                     [] (const pattern::Pattern& p) { return ! (p == pattern::Pattern()); });
@@ -134,27 +138,50 @@ class StepSequencerTests final : public UnitTest
 public:
     StepSequencerTests() : UnitTest ("Step sequencer", "unit") {}
 
+    // At 120 BPM and 48 kHz a step (a 16th note) is 6000 samples, and 8 steps are 48000
     void runTest() override
     {
-        // At 120 BPM and 48 kHz a step (a 16th note) is 6000 samples, and 8 steps are 48000
+        notesStartOnSteps();
+        gateSetsNoteLength();
+        timingIsBlockSizeIndependent();
+        noStuckNotes();
+        fullGateEndsBeforeNextNote();
+        stopEndsNotes();
+        playStartsAtStepOne();
+        tempoSetsStepLength();
+        sampleRateIsRespected();
+        midiChannelIsUsed();
+        playheadFollowsSteps();
+        noAudioOutput();
+        emptyStepsStillMovePlayhead();
+        notesStayInRange();
+        whiteKeyModeSnapsSharps();
+        midiClockFollowsTransport();
+        midiClockCanBeOff();
+        countersCount();
+    }
 
+private:
+    void notesStartOnSteps()
+    {
         beginTest ("notes start exactly on step boundaries with the step's note and velocity");
+        StepSequencer seq; setTestPattern (seq); seq.playing = true;
+        const auto ons = only (Event::on, render (seq, 96000, blocksOf (512)));
+        expectEquals ((int) ons.size(), 8, "4 steps on, 2 loops");
+        for (size_t i = 0; i < jmin ((size_t) 8, ons.size()); ++i)
         {
-            StepSequencer seq; setTestPattern (seq); seq.playing = true;
-            const auto ons = only (Event::on, render (seq, 96000, blocksOf (512)));
-            expectEquals ((int) ons.size(), 8, "4 steps on, 2 loops");
-            for (size_t i = 0; i < jmin ((size_t) 8, ons.size()); ++i)
-            {
-                const int step = (int) (i % 4) * 2;
-                expectEquals ((int) ons[i].position, (int) i * 12000, "position of note " + String ((int) i));
-                expectEquals (ons[i].note, 60 + step);
-                expectEquals (ons[i].velocity, 100 - step * 5);
-                expectEquals (ons[i].channel, 1);
-            }
+            const int step = (int) (i % 4) * 2;
+            expectEquals ((int) ons[i].position, (int) i * 12000, "position of note " + String ((int) i));
+            expectEquals (ons[i].note, 60 + step);
+            expectEquals (ons[i].velocity, 100 - step * 5);
+            expectEquals (ons[i].channel, 1);
         }
+    }
 
+    void gateSetsNoteLength()
+    {
         beginTest ("each note ends gate x step length after it starts");
-        for (double gate : { 0.25, 0.5, 0.9 })
+        for (const double gate : { 0.25, 0.5, 0.9 })
         {
             StepSequencer seq; setTestPattern (seq); seq.gate = gate; seq.playing = true;
             const auto events = render (seq, 48000, blocksOf (256));
@@ -167,86 +194,97 @@ public:
                 expectEquals (offs[i].note, ons[i].note);
             }
         }
+    }
 
+    void timingIsBlockSizeIndependent()
+    {
         beginTest ("timing is the same for every block size");
-        {
-            StepSequencer reference; setTestPattern (reference); reference.playing = true;
-            const auto expected = render (reference, 100000, blocksOf (512));
+        StepSequencer reference; setTestPattern (reference); reference.playing = true;
+        const auto expected = render (reference, 100000, blocksOf (512));
 
-            Random random (1234);
-            const std::vector<std::pair<String, std::function<int()>>> blockSizes {
-                { "1", blocksOf (1) }, { "64", blocksOf (64) }, { "480", blocksOf (480) }, { "1000", blocksOf (1000) },
-                { "4096", blocksOf (4096) }, { "random", [&random] { return 1 + random.nextInt (3000); } } };
+        Random random (1234);
+        const std::vector<std::pair<String, std::function<int()>>> blockSizes {
+            { "1", blocksOf (1) }, { "64", blocksOf (64) }, { "480", blocksOf (480) }, { "1000", blocksOf (1000) },
+            { "4096", blocksOf (4096) }, { "random", [&random] { return 1 + random.nextInt (3000); } } };
 
-            for (auto& [label, sizes] : blockSizes)
-            {
-                StepSequencer seq; setTestPattern (seq); seq.playing = true;
-                const auto got = render (seq, 100000, sizes);
-                expect (got == expected, "blocks of " + label + " gave " + String ((int) got.size()) + " events, expected "
-                                         + String ((int) expected.size())
-                                         + (got.empty() ? String() : ", first " + describe (got.front())));
-            }
-        }
-
-        beginTest ("one note at a time and no stuck notes");
-        {
-            StepSequencer seq; setTestPattern (seq);
-            for (auto& step : seq.steps) step.on = true;
-            seq.gate = 1.0; seq.playing = true;
-
-            int held = 0, mostHeld = 0;
-            for (auto& e : render (seq, 200000, blocksOf (333)))
-            {
-                held += e.kind == Event::on ? 1 : (e.kind == Event::off ? -1 : 0);
-                mostHeld = jmax (mostHeld, held);
-                expect (held >= 0, "note-off without a note-on at " + describe (e));
-            }
-            expectEquals (mostHeld, 1);
-        }
-
-        beginTest ("at 100% gate the note-off comes before the next note-on on the same sample");
-        {
-            StepSequencer seq; setTestPattern (seq);
-            for (auto& step : seq.steps) step.on = true;
-            seq.gate = 1.0; seq.playing = true;
-            const auto events = render (seq, 13000, blocksOf (6000));
-
-            bool offThenOn = false;
-            for (size_t i = 0; i + 1 < events.size(); ++i)
-                offThenOn |= events[i].position == 6000 && events[i].kind == Event::off
-                          && events[i + 1].position == 6000 && events[i + 1].kind == Event::on;
-            expect (offThenOn);
-        }
-
-        beginTest ("stopping ends the held note, sends all-notes-off and clears the playhead");
-        {
-            StepSequencer seq; setTestPattern (seq); seq.gate = 1.0; seq.playing = true;
-            render (seq, 1000, blocksOf (500)); // stop while step 1's note is held
-            expectEquals (seq.currentStep.load(), 0);
-
-            seq.playing = false;
-            const auto events = render (seq, 512, blocksOf (512));
-            expect (! only (Event::off, events).empty(), "note-off");
-            expect (! only (Event::allOff, events).empty(), "all-notes-off");
-            expectEquals (seq.currentStep.load(), -1);
-            expect (render (seq, 48000, blocksOf (512)).empty(), "silent while stopped");
-        }
-
-        beginTest ("playing again starts at step 1 on the first sample");
+        for (const auto& [label, sizes] : blockSizes)
         {
             StepSequencer seq; setTestPattern (seq); seq.playing = true;
-            render (seq, 30000, blocksOf (512));
-            seq.playing = false;
-            render (seq, 512, blocksOf (512));
-            seq.playing = true;
-
-            const auto ons = only (Event::on, render (seq, 512, blocksOf (512)));
-            expect (! ons.empty() && ons[0].position == 0 && ons[0].note == 60);
-            expectEquals (seq.currentStep.load(), 0);
+            const auto got = render (seq, 100000, sizes);
+            expect (got == expected, "blocks of " + label + " gave " + String ((int) got.size()) + " events, expected "
+                                     + String ((int) expected.size())
+                                     + (got.empty() ? String() : ", first " + describe (got.front())));
         }
+    }
 
+    void noStuckNotes()
+    {
+        beginTest ("one note at a time and no stuck notes");
+        StepSequencer seq; setTestPattern (seq);
+        for (auto& step : seq.steps) step.on = true;
+        seq.gate = 1.0; seq.playing = true;
+
+        int held = 0, mostHeld = 0;
+        for (const auto& e : render (seq, 200000, blocksOf (333)))
+        {
+            if (e.kind == Event::on)
+                ++held;
+            else if (e.kind == Event::off)
+                --held;
+            mostHeld = jmax (mostHeld, held);
+            expect (held >= 0, "note-off without a note-on at " + describe (e));
+        }
+        expectEquals (mostHeld, 1);
+    }
+
+    void fullGateEndsBeforeNextNote()
+    {
+        beginTest ("at 100% gate the note-off comes before the next note-on on the same sample");
+        StepSequencer seq; setTestPattern (seq);
+        for (auto& step : seq.steps) step.on = true;
+        seq.gate = 1.0; seq.playing = true;
+        const auto events = render (seq, 13000, blocksOf (6000));
+
+        bool offThenOn = false;
+        for (size_t i = 0; i + 1 < events.size(); ++i)
+            offThenOn |= events[i].position == 6000 && events[i].kind == Event::off
+                      && events[i + 1].position == 6000 && events[i + 1].kind == Event::on;
+        expect (offThenOn);
+    }
+
+    void stopEndsNotes()
+    {
+        beginTest ("stopping ends the held note, sends all-notes-off and clears the playhead");
+        StepSequencer seq; setTestPattern (seq); seq.gate = 1.0; seq.playing = true;
+        render (seq, 1000, blocksOf (500)); // stop while step 1's note is held
+        expectEquals (seq.currentStep.load(), 0);
+
+        seq.playing = false;
+        const auto events = render (seq, 512, blocksOf (512));
+        expect (! only (Event::off, events).empty(), "note-off");
+        expect (! only (Event::allOff, events).empty(), "all-notes-off");
+        expectEquals (seq.currentStep.load(), -1);
+        expect (render (seq, 48000, blocksOf (512)).empty(), "silent while stopped");
+    }
+
+    void playStartsAtStepOne()
+    {
+        beginTest ("playing again starts at step 1 on the first sample");
+        StepSequencer seq; setTestPattern (seq); seq.playing = true;
+        render (seq, 30000, blocksOf (512));
+        seq.playing = false;
+        render (seq, 512, blocksOf (512));
+        seq.playing = true;
+
+        const auto ons = only (Event::on, render (seq, 512, blocksOf (512)));
+        expect (! ons.empty() && ons[0].position == 0 && ons[0].note == 60);
+        expectEquals (seq.currentStep.load(), 0);
+    }
+
+    void tempoSetsStepLength()
+    {
         beginTest ("tempo sets the step length");
-        for (double bpm : { 60.0, 90.0, 174.0 })
+        for (const double bpm : { 60.0, 90.0, 174.0 })
         {
             StepSequencer seq; setTestPattern (seq);
             for (auto& step : seq.steps) step.on = true;
@@ -257,118 +295,128 @@ public:
             if (ons.size() >= 3)
                 expectEquals ((int) ons[2].position, (int) std::ceil (2.0 * 48000.0 * 60.0 / bpm / 4.0));
         }
+    }
 
+    void sampleRateIsRespected()
+    {
         beginTest ("the sample rate is respected");
-        {
-            StepSequencer seq; setTestPattern (seq); seq.playing = true;
-            const auto ons = only (Event::on, render (seq, 50000, blocksOf (512), 44100.0));
-            expect (ons.size() >= 2 && ons[1].position == (int64) std::ceil (2 * 44100.0 * 60.0 / 120.0 / 4.0));
-        }
+        StepSequencer seq; setTestPattern (seq); seq.playing = true;
+        const auto ons = only (Event::on, render (seq, 50000, blocksOf (512), 44100.0));
+        expect (ons.size() >= 2 && ons[1].position == (int64) std::ceil (2 * 44100.0 * 60.0 / 120.0 / 4.0));
+    }
 
+    void midiChannelIsUsed()
+    {
         beginTest ("the MIDI channel setting is used");
-        {
-            StepSequencer seq; setTestPattern (seq); seq.midiChannel = 5; seq.playing = true;
-            for (auto& e : only (Event::on, render (seq, 20000, blocksOf (512))))
-                expectEquals (e.channel, 5);
-        }
+        StepSequencer seq; setTestPattern (seq); seq.midiChannel = 5; seq.playing = true;
+        for (auto& e : only (Event::on, render (seq, 20000, blocksOf (512))))
+            expectEquals (e.channel, 5);
+    }
 
+    void playheadFollowsSteps()
+    {
         beginTest ("the playhead follows the steps and wraps after step 8");
-        {
-            StepSequencer seq; setTestPattern (seq); seq.playing = true;
-            render (seq, 6000 * 3 + 1, blocksOf (100));
-            expectEquals (seq.currentStep.load(), 3);
-            render (seq, 6000 * 5, blocksOf (100));
-            expectEquals (seq.currentStep.load(), 0);
-        }
+        StepSequencer seq; setTestPattern (seq); seq.playing = true;
+        render (seq, 6000 * 3 + 1, blocksOf (100));
+        expectEquals (seq.currentStep.load(), 3);
+        render (seq, 6000 * 5, blocksOf (100));
+        expectEquals (seq.currentStep.load(), 0);
+    }
 
+    void noAudioOutput()
+    {
         beginTest ("the sequencer outputs no audio");
-        {
-            StepSequencer seq; setTestPattern (seq); seq.playing = true;
-            bool producedAudio = false;
-            render (seq, 20000, blocksOf (512), 48000.0, &producedAudio);
-            expect (! producedAudio);
-        }
+        StepSequencer seq; setTestPattern (seq); seq.playing = true;
+        bool producedAudio = false;
+        render (seq, 20000, blocksOf (512), 48000.0, &producedAudio);
+        expect (! producedAudio);
+    }
 
+    void emptyStepsStillMovePlayhead()
+    {
         beginTest ("with every step off, nothing plays but the playhead still moves");
-        {
-            StepSequencer seq; setTestPattern (seq);
-            for (auto& step : seq.steps) step.on = false;
-            seq.playing = true;
-            expect (only (Event::on, render (seq, 30000, blocksOf (512))).empty());
-            expectEquals (seq.currentStep.load(), 4);
-        }
+        StepSequencer seq; setTestPattern (seq);
+        for (auto& step : seq.steps) step.on = false;
+        seq.playing = true;
+        expect (only (Event::on, render (seq, 30000, blocksOf (512))).empty());
+        expectEquals (seq.currentStep.load(), 4);
+    }
 
+    void notesStayInRange()
+    {
         beginTest ("only C0 to C5 is played, whatever is stored");
-        {
-            StepSequencer seq; setTestPattern (seq);
-            seq.steps[0].note = 5;  seq.steps[2].note = 120;
-            seq.steps[4].note = 23; seq.steps[6].note = 85;
-            seq.playing = true;
+        StepSequencer seq; setTestPattern (seq);
+        seq.steps[0].note = 5;  seq.steps[2].note = 120;
+        seq.steps[4].note = 23; seq.steps[6].note = 85;
+        seq.playing = true;
 
-            const auto ons = only (Event::on, render (seq, 48000, blocksOf (512)));
-            expectEquals ((int) ons.size(), 4);
-            const int expected[] = { 24, 84, 24, 84 };
-            for (size_t i = 0; i < jmin ((size_t) 4, ons.size()); ++i)
-                expectEquals (ons[i].note, expected[i]);
-        }
+        const auto ons = only (Event::on, render (seq, 48000, blocksOf (512)));
+        expectEquals ((int) ons.size(), 4);
+        const int expected[] = { 24, 84, 24, 84 };
+        for (size_t i = 0; i < jmin ((size_t) 4, ons.size()); ++i)
+            expectEquals (ons[i].note, expected[i]);
+    }
 
+    void whiteKeyModeSnapsSharps()
+    {
         beginTest ("white-key mode plays sharps as the white key below and leaves the stored notes alone");
-        {
-            StepSequencer seq; setTestPattern (seq);
-            for (auto& step : seq.steps) step.on = true;
-            seq.scale = (int) notes::Scale::whiteKeys;
-            seq.playing = true;
+        StepSequencer seq; setTestPattern (seq);
+        for (auto& step : seq.steps) step.on = true;
+        seq.scale = (int) notes::Scale::whiteKeys;
+        seq.playing = true;
 
-            const auto ons = only (Event::on, render (seq, 48000, blocksOf (512)));
-            expectEquals ((int) ons.size(), 8);
-            const int expected[] = { 60, 60, 62, 62, 64, 65, 65, 67 }; // C3 to G3; C#3, D#3 and F#3 go down
-            for (size_t i = 0; i < jmin ((size_t) 8, ons.size()); ++i)
-                expectEquals (ons[i].note, expected[i]);
+        const auto ons = only (Event::on, render (seq, 48000, blocksOf (512)));
+        expectEquals ((int) ons.size(), 8);
+        const int expected[] = { 60, 60, 62, 62, 64, 65, 65, 67 }; // C3 to G3; C#3, D#3 and F#3 go down
+        for (size_t i = 0; i < jmin ((size_t) 8, ons.size()); ++i)
+            expectEquals (ons[i].note, expected[i]);
 
-            for (int i = 0; i < 8; ++i)
-                expectEquals (seq.steps[(size_t) i].note.load(), 60 + i, "stored note unchanged");
+        for (int i = 0; i < 8; ++i)
+            expectEquals (seq.steps[(size_t) i].note.load(), 60 + i, "stored note unchanged");
 
-            seq.scale = (int) notes::Scale::chromatic;
-            seq.playing = false;
-            render (seq, 512, blocksOf (512));
-            seq.playing = true;
-            const auto chromatic = only (Event::on, render (seq, 48000, blocksOf (512)));
-            for (size_t i = 0; i < jmin ((size_t) 8, chromatic.size()); ++i)
-                expectEquals (chromatic[i].note, 60 + (int) i, "chromatic plays the sharps again");
-        }
+        seq.scale = (int) notes::Scale::chromatic;
+        seq.playing = false;
+        render (seq, 512, blocksOf (512));
+        seq.playing = true;
+        const auto chromatic = only (Event::on, render (seq, 48000, blocksOf (512)));
+        for (size_t i = 0; i < jmin ((size_t) 8, chromatic.size()); ++i)
+            expectEquals (chromatic[i].note, 60 + (int) i, "chromatic plays the sharps again");
+    }
 
+    void midiClockFollowsTransport()
+    {
         beginTest ("MIDI clock: Start on play, 24 ticks per beat timed to the sample, Stop on stop");
-        {
-            StepSequencer seq; setTestPattern (seq); seq.playing = true;
-            const auto events = render (seq, 48000, blocksOf (333)); // 1 s at 120 BPM: 2 beats
-            const auto starts = only (Event::start, events);
-            const auto clocks = only (Event::clock, events);
-            expect (starts.size() == 1 && starts[0].position == 0, "one Start at sample 0");
-            expectEquals ((int) clocks.size(), 48, "2 beats x 24 ticks");
-            for (size_t i = 0; i < clocks.size(); ++i)
-                expectEquals ((int) clocks[i].position, (int) i * 1000, "tick " + String ((int) i));
+        StepSequencer seq; setTestPattern (seq); seq.playing = true;
+        const auto events = render (seq, 48000, blocksOf (333)); // 1 s at 120 BPM: 2 beats
+        const auto starts = only (Event::start, events);
+        const auto clocks = only (Event::clock, events);
+        expect (starts.size() == 1 && starts[0].position == 0, "one Start at sample 0");
+        expectEquals ((int) clocks.size(), 48, "2 beats x 24 ticks");
+        for (size_t i = 0; i < clocks.size(); ++i)
+            expectEquals ((int) clocks[i].position, (int) i * 1000, "tick " + String ((int) i));
 
-            seq.playing = false;
-            const auto stopped = render (seq, 512, blocksOf (512));
-            expectEquals ((int) only (Event::stop, stopped).size(), 1, "Stop");
-            expect (only (Event::clock, stopped).empty(), "no ticks while stopped");
-        }
+        seq.playing = false;
+        const auto stopped = render (seq, 512, blocksOf (512));
+        expectEquals ((int) only (Event::stop, stopped).size(), 1, "Stop");
+        expect (only (Event::clock, stopped).empty(), "no ticks while stopped");
+    }
 
+    void midiClockCanBeOff()
+    {
         beginTest ("MIDI clock can be turned off");
-        {
-            StepSequencer seq; setTestPattern (seq); seq.sendMidiClock = false; seq.playing = true;
-            const auto events = render (seq, 48000, blocksOf (512));
-            expect (only (Event::clock, events).empty() && only (Event::start, events).empty());
-            expectEquals ((int) only (Event::on, events).size(), 4, "notes still play");
-        }
+        StepSequencer seq; setTestPattern (seq); seq.sendMidiClock = false; seq.playing = true;
+        const auto events = render (seq, 48000, blocksOf (512));
+        expect (only (Event::clock, events).empty() && only (Event::start, events).empty());
+        expectEquals ((int) only (Event::on, events).size(), 4, "notes still play");
+    }
 
+    void countersCount()
+    {
         beginTest ("the counters count blocks and notes");
-        {
-            StepSequencer seq; setTestPattern (seq); seq.playing = true;
-            render (seq, 48000, blocksOf (480));
-            expectEquals ((int) seq.blocksProcessed.load(), 100);
-            expectEquals ((int) seq.notesSent.load(), 4);
-        }
+        StepSequencer seq; setTestPattern (seq); seq.playing = true;
+        render (seq, 48000, blocksOf (480));
+        expectEquals ((int) seq.blocksProcessed.load(), 100);
+        expectEquals ((int) seq.notesSent.load(), 4);
     }
 };
 
@@ -404,7 +452,7 @@ public:
             expectEquals (fromName (toName (n)), n);
 
         beginTest ("anything else is -1");
-        for (auto text : { "", "H3", "C", "128", "-1", "G#8", "C-3", "3C", "C3x", "##", "C--1" })
+        for (const auto* text : { "", "H3", "C", "128", "-1", "G#8", "C-3", "3C", "C3x", "##", "C--1" })
             expectEquals (fromName (text), -1, String ("'") + text + "'");
 
         auto countInScale = [] (Scale s)
@@ -445,7 +493,7 @@ public:
         beginTest ("every snapped note is in range and in the scale");
         for (auto s : { Scale::chromatic, Scale::whiteKeys })
             for (int n = -5; n < 140; ++n)
-                for (int direction : { -1, 0, 1 })
+                for (const int direction : { -1, 0, 1 })
                 {
                     const int r = snap (n, s, direction);
                     expect (r >= lowest && r <= highest && inScale (r, s),
@@ -645,7 +693,7 @@ public:
             const auto ons = only (Event::on, render (seq, onePass, blocksOf (512), rate));
 
             std::vector<v1session::Step> stepsOn;
-            std::copy_if (v1session::steps.begin(), v1session::steps.end(), std::back_inserter (stepsOn),
+            std::ranges::copy_if (v1session::steps, std::back_inserter (stepsOn),
                           [] (const v1session::Step& s) { return s.on; });
             expectEquals ((int) ons.size(), (int) stepsOn.size(), "notes in one pass");
             for (size_t i = 0; i < std::min (ons.size(), stepsOn.size()); ++i)
@@ -856,7 +904,7 @@ public:
             options.removeString ("--scan-one"); // helper processes, not for people
             options.removeString ("--validate");
             expect (options.size() >= 3, "options found in Main.cpp: " + options.joinIntoString (" "));
-            for (auto& option : options)
+            for (const auto& option : options)
                 expect (readme.contains ("`" + option), option + " isn't documented in the README");
         }
 
@@ -869,9 +917,12 @@ public:
     }
 };
 
-static ReadmeTests readmeTests;
-static StepSequencerTests stepSequencerTests;
-static NotesTests notesTests;
-static SampleGuardTests sampleGuardTests;
-static TransportTests transportTests;
-static EngineOfflineTests engineOfflineTests;
+namespace
+{
+    ReadmeTests readmeTests;
+    StepSequencerTests stepSequencerTests;
+    NotesTests notesTests;
+    SampleGuardTests sampleGuardTests;
+    TransportTests transportTests;
+    EngineOfflineTests engineOfflineTests;
+}

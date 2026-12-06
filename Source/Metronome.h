@@ -28,17 +28,17 @@ public:
 
     using juce::AudioProcessor::processBlock; // the double-precision version stays the base class's
 
-
     void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override
     {
         buffer.clear();
-        const bool on = enabled.load() && transport.isRunning();
+        const bool running = transport.isRunning();
+        const bool on = running && enabled.load();
         const int perBar = juce::jlimit (1, 16, transport.beatsPerBar.load());
         const double beatsPerSample = transport.beatsPerSample();
         double beat = transport.beatsAtBlockStart();
-        const auto gain = (float) juce::jlimit (0.0f, 1.0f, volume.load());
+        const auto gain = juce::jlimit (0.0f, 1.0f, volume.load());
 
-        if (! transport.isRunning())
+        if (! running)
             lastBeat = notStarted;
 
         for (int i = 0; i < buffer.getNumSamples(); ++i, beat += beatsPerSample)
@@ -46,28 +46,18 @@ public:
             // A click starts on the first sample of each beat. Comparing whole beat numbers,
             // not distances, means rounding can't sound one beat twice.
             const auto beatNumber = (juce::int64) std::floor (beat + 1.0e-7);
-            if (transport.isRunning() && beatNumber != lastBeat)
+            if (running && beatNumber != lastBeat)
             {
                 lastBeat = beatNumber;
                 if (on)
-                {
-                    const bool accent = ((beatNumber % perBar) + perBar) % perBar == 0;
-                    frequency = accent ? 1760.0 : 1320.0;
-                    level = accent ? 1.0 : 0.6;
-                    phase = 0.0;
-                    clicks.fetch_add (1, std::memory_order_relaxed);
-                    if (accent)
-                        accents.fetch_add (1, std::memory_order_relaxed);
-                }
+                    startClick (((beatNumber % perBar) + perBar) % perBar == 0);
             }
 
             if (level > 1.0e-4)
             {
-                const auto sample = (float) (std::sin (phase) * level) * gain;
+                const auto sample = nextSample() * gain;
                 for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
                     buffer.setSample (ch, i, sample);
-                phase += juce::MathConstants<double>::twoPi * frequency / sampleRate;
-                level *= decayPerSample;
             }
         }
     }
@@ -87,6 +77,26 @@ public:
     void setStateInformation (const void*, int) override      {}
 
 private:
+    // The first beat of each bar is accented: higher and louder
+    void startClick (bool accent)
+    {
+        frequency = accent ? 1760.0 : 1320.0;
+        level = accent ? 1.0 : 0.6;
+        phase = 0.0;
+        clicks.fetch_add (1, std::memory_order_relaxed);
+        if (accent)
+            accents.fetch_add (1, std::memory_order_relaxed);
+    }
+
+    // A decaying sine
+    float nextSample()
+    {
+        const auto sample = (float) (std::sin (phase) * level);
+        phase += juce::MathConstants<double>::twoPi * frequency / sampleRate;
+        level *= decayPerSample;
+        return sample;
+    }
+
     const Transport& transport;
     double sampleRate = 44100.0, decayPerSample = 0.99;
     double phase = 0.0, frequency = 1320.0, level = 0.0;

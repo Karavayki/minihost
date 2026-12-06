@@ -137,6 +137,44 @@ if(MINIHOST_BUILD_TESTS)
     set_tests_properties(integration PROPERTIES TIMEOUT 900 LABELS integration)
     set_tests_properties(gui_e2e     PROPERTIES TIMEOUT 600 LABELS gui RUN_SERIAL TRUE)
     set_tests_properties(app_smoke   PROPERTIES TIMEOUT 120 LABELS smoke RUN_SERIAL TRUE DEPENDS gui_e2e)
+
+    #==========================================================================
+    # Static checks, as tests labelled "static": clang-tidy with the checks in
+    # .clang-tidy, cppcheck and codespell. clang-tidy reads the compile commands of a
+    # Clang build, so the checks need one; the clang preset turns them on.
+    option(MINIHOST_STATIC_CHECKS "Add clang-tidy, cppcheck and codespell to the tests" OFF)
+
+    if(MINIHOST_STATIC_CHECKS)
+        if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            message(FATAL_ERROR "MINIHOST_STATIC_CHECKS needs a Clang build, for clang-tidy")
+        endif()
+
+        find_program(RUN_CLANG_TIDY NAMES run-clang-tidy REQUIRED)
+        find_program(CPPCHECK NAMES cppcheck REQUIRED)
+        find_program(CODESPELL NAMES codespell REQUIRED)
+
+        add_test(NAME clang_tidy
+                 COMMAND ${RUN_CLANG_TIDY} -p ${CMAKE_BINARY_DIR} -quiet
+                         "${CMAKE_SOURCE_DIR}/(Source|Tests)/[^/]+\\.cpp$")
+
+        # cppcheck reads our code without JUCE's headers, which it can't follow
+        # usefully, and without the C test fixtures. Turned off: unusedStructMember,
+        # because a member used only in another file looks unused to it, and
+        # useStlAlgorithm, because it suggests an algorithm for every loop.
+        add_test(NAME cppcheck
+                 COMMAND ${CPPCHECK} --std=c++20 --language=c++ --quiet --error-exitcode=1 --inline-suppr
+                         --enable=warning,style,performance,portability
+                         --suppress=missingInclude --suppress=missingIncludeSystem
+                         --suppress=unusedStructMember --suppress=useStlAlgorithm
+                         -D__linux__ -I ${CMAKE_SOURCE_DIR}/Source -I ${CMAKE_SOURCE_DIR}/Tests
+                         -i ${CMAKE_SOURCE_DIR}/Tests/fixtures
+                         ${CMAKE_SOURCE_DIR}/Source ${CMAKE_SOURCE_DIR}/Tests)
+
+        add_test(NAME spelling COMMAND ${CODESPELL} WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
+        set_tests_properties(clang_tidy PROPERTIES TIMEOUT 1800 LABELS static)
+        set_tests_properties(cppcheck spelling PROPERTIES TIMEOUT 300 LABELS static)
+    endif()
 endif()
 
 #==============================================================================

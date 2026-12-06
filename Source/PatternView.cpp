@@ -1,4 +1,8 @@
 #include "PatternView.h"
+
+#include <algorithm>
+
+#include <utility>
 #include "Log.h"
 
 using namespace juce;
@@ -13,6 +17,15 @@ namespace
     const Colour attention       { 0xffffc857 };
     const Colour playingColour   { 0xff3aa35c };
     const Colour hasDataColour   { 0xff55606e };
+
+    String describeProgramChangeChannel (int channel)
+    {
+        if (channel == StepSequencer::programChangeOff)
+            return "off";
+        if (channel == StepSequencer::programChangeAnyChannel)
+            return "on any channel";
+        return "on channel " + String (channel);
+    }
 }
 
 // A step on the grid: its note, a velocity bar, and marks for selection and the playhead
@@ -25,7 +38,9 @@ public:
     void paintButton (Graphics& g, bool over, bool down) override
     {
         auto r = getLocalBounds().toFloat().reduced (2.0f);
-        auto fill = outside ? outsideColour : hasTrig ? trigColour : emptyColour;
+        auto fill = hasTrig ? trigColour : emptyColour;
+        if (outside)
+            fill = outsideColour;
         if (over && ! outside) fill = fill.brighter (0.1f);
         if (down) fill = fill.darker (0.1f);
         g.setColour (fill);
@@ -49,17 +64,19 @@ public:
             g.fillRect (getLocalBounds().toFloat().reduced (6.0f, 0.0f).removeFromTop (3.0f));
         }
 
-        g.setColour (marked ? attention : outside ? Colours::white.withAlpha (0.3f) : Colours::white);
+        auto textColour = outside ? Colours::white.withAlpha (0.3f) : Colours::white;
+        if (marked)
+            textColour = attention;
+        g.setColour (textColour);
         g.setFont (FontOptions (12.0f));
         g.drawText (getButtonText(), getLocalBounds().reduced (2, 6), Justification::centred);
     }
 };
 
 //==============================================================================
-PatternView::PatternView (HostEngine& e) : engine (e)
+PatternView::PatternView (HostEngine& e)
+    : engine (e), bank (e.sequencer().patternPlayer().requestedPattern.load() / patternsPerBank)
 {
-    bank = engine.sequencer().patternPlayer().requestedPattern.load() / patternsPerBank;
-
     setUpPatternBar();
     setUpPatternSettings();
     setUpGrid();
@@ -136,9 +153,7 @@ void PatternView::setUpPatternBar()
             return;
         const int channel = programChangeBox.getSelectedId() - 2;
         engine.sequencer().programChangeChannel = channel;
-        mlog::info ("ui: program change in " + (channel == StepSequencer::programChangeOff ? String ("off")
-                                                : channel == StepSequencer::programChangeAnyChannel ? String ("on any channel")
-                                                : "on channel " + String (channel)));
+        mlog::info ("ui: program change in " + describeProgramChangeChannel (channel));
     };
     addAndMakeVisible (programChangeBox);
 
@@ -265,7 +280,7 @@ void PatternView::setUpInspector()
     velocitySlider.onValueChange = [this] { edit ([this] { selectedTrig().velocity = (int) velocitySlider.getValue(); }); };
 
     StringArray lengths;
-    for (double length : lengthChoices())
+    for (const double length : lengthChoices())
         lengths.add (lengthName (length));
 
     addBox (trigLength, lengths, "How long the note is held. Infinite: until the next note.");
@@ -307,7 +322,7 @@ void PatternView::setUpInspector()
     addAndMakeVisible (retrigOn);
 
     StringArray rates;
-    for (int rate : retrigRates)
+    for (const int rate : retrigRates)
         rates.add ("1/" + String (rate));
     addBox (retrigRate, rates, "Retrig rate: 1/16 is once per step, 1/32 twice, 1/12 and 1/24 are triplets");
     retrigRate.onChange = [this] { edit ([this] { selectedTrig().retrig.rateIndex = retrigRate.getSelectedId() - 1; }); };
@@ -325,13 +340,34 @@ PatternView::~PatternView()
     flushEditLog();
 }
 
+juce::Button& PatternView::getScopeButton (Scope s)
+{
+    switch (s)
+    {
+        case Scope::steps:   return scopeSteps;
+        case Scope::page:    return scopePage;
+        case Scope::pattern: return scopePattern;
+    }
+    return scopePattern;
+}
+
 juce::Button& PatternView::getStepButton (int i)     { return *stepButtons[i]; }
 String PatternView::getStepText (int i) const        { return stepButtons[i]->getButtonText(); }
 
 //==============================================================================
+size_t PatternView::editedIndex() const
+{
+    return (size_t) jlimit (0, numPatterns - 1, getEditedPattern());
+}
+
 Pattern& PatternView::edited()
 {
-    return engine.patternProject().patterns[(size_t) jlimit (0, numPatterns - 1, getEditedPattern())];
+    return engine.patternProject().patterns[editedIndex()];
+}
+
+const Pattern& PatternView::edited() const
+{
+    return std::as_const (engine).patternProject().patterns[editedIndex()];
 }
 
 void PatternView::changed()
@@ -350,10 +386,9 @@ void PatternView::refresh()
     refreshPatternControls();
     refreshInspector(); // keeps selectedStep inside the pattern
     const int length = edited().length;
-    selectedSteps.erase (std::remove_if (selectedSteps.begin(), selectedSteps.end(), [length] (int step) { return step >= length; }),
-                         selectedSteps.end());
-    if (std::find (selectedSteps.begin(), selectedSteps.end(), selectedStep) == selectedSteps.end())
-        selectedSteps.insert (std::upper_bound (selectedSteps.begin(), selectedSteps.end(), selectedStep), selectedStep);
+    std::erase_if (selectedSteps, [length] (int step) { return step >= length; });
+    if (std::ranges::find (selectedSteps, selectedStep) == selectedSteps.end())
+        selectedSteps.insert (std::ranges::upper_bound (selectedSteps, selectedStep), selectedStep);
     refreshSteps();
     refreshEditRow();
 }
@@ -471,8 +506,8 @@ void PatternView::toggleStepInSelection (int indexOnPage)
         return;
 
     // The inspected step stays selected: it's where pasted steps start
-    if (const auto it = std::find (selectedSteps.begin(), selectedSteps.end(), step); it == selectedSteps.end())
-        selectedSteps.insert (std::upper_bound (selectedSteps.begin(), selectedSteps.end(), step), step);
+    if (const auto it = std::ranges::find (selectedSteps, step); it == selectedSteps.end())
+        selectedSteps.insert (std::ranges::upper_bound (selectedSteps, step), step);
     else if (step != selectedStep)
         selectedSteps.erase (it);
 
@@ -535,7 +570,7 @@ void PatternView::setScope (Scope s)
 
 Selection PatternView::getSelection() const
 {
-    return { scope, getEditedPattern(), page, selectedSteps, selectedStep };
+    return { .scope = scope, .pattern = getEditedPattern(), .page = page, .steps = selectedSteps, .target = selectedStep };
 }
 
 void PatternView::runCommand (const std::function<String()>& command)
@@ -603,31 +638,17 @@ void PatternView::refreshEditRow()
 }
 
 //==============================================================================
+bool PatternView::isPlayingPatterns() const
+{
+    const auto& sequencer = engine.sequencer();
+    return sequencer.playing.load() && sequencer.mode.load() == (int) StepSequencer::Mode::pattern;
+}
+
 void PatternView::refreshPatternControls()
 {
     const ScopedValueSetter<bool> busy (updating, true);
-    const auto& player = engine.sequencer().patternPlayer();
-    const int requested = player.requestedPattern.load();
-    const int playingIndex = player.playingPattern.load();
-    const bool isPlaying = engine.sequencer().playing.load() && engine.sequencer().mode.load() == (int) StepSequencer::Mode::pattern;
-    const auto& project = engine.patternProject();
 
-    bankButtons[bank]->setToggleState (true, dontSendNotification);
-    for (int i = 0; i < patternsPerBank; ++i)
-    {
-        const int index = bank * patternsPerBank + i;
-        auto* b = patternButtons[i];
-        const bool isPlayingThis = isPlaying && index == playingIndex;
-        const bool queued = isPlaying && index == requested && requested != playingIndex;
-
-        b->setColour (TextButton::buttonColourId, isPlayingThis ? playingColour
-                                                : queued ? attention.darker (0.3f)
-                                                : ! project.patterns[(size_t) index].isEmpty() ? hasDataColour
-                                                : emptyColour);
-        b->setColour (TextButton::textColourOffId, index == requested ? Colours::white : Colours::white.withAlpha (0.65f));
-        b->setTooltip (patternName (index) + (isPlayingThis ? ", playing" : queued ? ", starts when the current pattern ends" : ""));
-    }
-
+    refreshPatternButtons();
     pageButtons[page]->setToggleState (true, dontSendNotification);
     programChangeBox.setSelectedId (engine.sequencer().programChangeChannel.load() + 2, dontSendNotification);
 
@@ -639,21 +660,74 @@ void PatternView::refreshPatternControls()
     swingSlider.setValue (p.swing, dontSendNotification);
     chanceSlider.setValue (p.chance, dontSendNotification);
 
+    refreshChain();
+    refreshStatus();
+}
+
+// The bank's pattern buttons: green while playing, amber while queued, grey with data
+void PatternView::refreshPatternButtons()
+{
+    const auto& player = engine.sequencer().patternPlayer();
+    const int requested = player.requestedPattern.load();
+    const int playingIndex = player.playingPattern.load();
+    const bool isPlaying = isPlayingPatterns();
+    const auto& project = engine.patternProject();
+
+    bankButtons[bank]->setToggleState (true, dontSendNotification);
+    for (int i = 0; i < patternsPerBank; ++i)
+    {
+        const int index = bank * patternsPerBank + i;
+        auto* b = patternButtons[i];
+        const bool isPlayingThis = isPlaying && index == playingIndex;
+        const bool queued = isPlaying && index == requested && requested != playingIndex;
+
+        auto colour = project.patterns[(size_t) index].isEmpty() ? emptyColour : hasDataColour;
+        auto tooltip = patternName (index);
+        if (isPlayingThis)
+        {
+            colour = playingColour;
+            tooltip << ", playing";
+        }
+        else if (queued)
+        {
+            colour = attention.darker (0.3f);
+            tooltip << ", starts when the current pattern ends";
+        }
+
+        b->setColour (TextButton::buttonColourId, colour);
+        b->setColour (TextButton::textColourOffId, index == requested ? Colours::white : Colours::white.withAlpha (0.65f));
+        b->setTooltip (tooltip);
+    }
+}
+
+// The chain, with the pattern playing in brackets
+void PatternView::refreshChain()
+{
+    const auto& project = engine.patternProject();
+    const int position = isPlayingPatterns() ? engine.sequencer().patternPlayer().chainPosition.load() : -1;
+
     StringArray chainNames;
     for (size_t i = 0; i < project.chain.size(); ++i)
     {
-        auto name = patternName (project.chain[i]);
-        if (isPlaying && (int) i == player.chainPosition.load())
-            name = "[" + name + "]";
-        chainNames.add (name);
+        const auto name = patternName (project.chain[i]);
+        chainNames.add (std::cmp_equal (i, position) ? "[" + name + "]" : name);
     }
     chainLabel.setText (chainNames.isEmpty() ? String ("none") : chainNames.joinIntoString (" "), dontSendNotification);
     chainClear.setEnabled (! project.chain.empty());
+}
+
+void PatternView::refreshStatus()
+{
+    const auto& player = engine.sequencer().patternPlayer();
+    const int requested = player.requestedPattern.load();
+    const int playingIndex = player.playingPattern.load();
 
     String status = patternName (requested);
     if (chainBuild.getToggleState())
+    {
         status = "Click patterns to add them";
-    else if (isPlaying)
+    }
+    else if (isPlayingPatterns())
     {
         status = patternName (playingIndex) + ", pass " + String (player.currentPass.load());
         if (requested != playingIndex)
@@ -680,14 +754,17 @@ void PatternView::refreshSteps()
         b->hasTrig = t.on;
         b->outside = step >= p.length;
         b->selected = step == selectedStep;
-        b->alsoSelected = step != selectedStep && std::find (selectedSteps.begin(), selectedSteps.end(), step) != selectedSteps.end();
+        b->alsoSelected = step != selectedStep && std::ranges::find (selectedSteps, step) != selectedSteps.end();
         b->playingNow = step == shownPlayStep;
         b->velocity = t.velocity;
         b->marked = t.on && played != t.note;
         b->setButtonText (t.on ? notes::toName (played) : String (step + 1));
-        b->setTooltip (b->marked ? notes::toName (t.note) + " isn't in C major / A minor, so this step plays " + notes::toName (played)
-                                 : t.on && t.condition.type != Condition::none ? "Condition: " + describe (t.condition)
-                                 : String());
+        String tooltip;
+        if (b->marked)
+            tooltip = notes::toName (t.note) + " isn't in C major / A minor, so this step plays " + notes::toName (played);
+        else if (t.on && t.condition.type != Condition::none)
+            tooltip = "Condition: " + describe (t.condition);
+        b->setTooltip (tooltip);
         b->repaint();
     }
 
@@ -751,7 +828,7 @@ void PatternView::refreshInspector()
 
 String PatternView::getScaleNotice() const
 {
-    auto& p = const_cast<PatternView*> (this)->edited();
+    const auto& p = edited();
     const auto noteScale = notes::scaleFromInt (engine.sequencer().scale.load());
 
     StringArray changedSteps;

@@ -7,6 +7,7 @@
 #include "LiveRecorder.h"
 #include "Timeline.h"
 #include <juce_audio_devices/juce_audio_devices.h>
+#include <algorithm>
 #include <array>
 #include <atomic>
 
@@ -327,7 +328,7 @@ private:
     // Program changes for us select a pattern; everything else in the live input stays
     void takeProgramChanges()
     {
-        if (std::none_of (live.begin(), live.end(), [this] (const auto& meta) { return isOurProgramChange (meta.getMessage()); }))
+        if (std::ranges::none_of (live, [this] (const auto& meta) { return isOurProgramChange (meta.getMessage()); }))
             return; // the usual block: nothing to take, nothing copied
 
         kept.clear();
@@ -349,7 +350,12 @@ private:
         live.swapWith (kept);
     }
 
-    NotePlayer& player() { return activeMode == Mode::pattern ? static_cast<NotePlayer&> (patterns) : simple; }
+    NotePlayer& player()
+    {
+        if (activeMode == Mode::pattern)
+            return patterns;
+        return simple;
+    }
 
     juce::MidiMessageCollector keyboard; // computer-keyboard notes, from the message thread
     juce::MidiBuffer live, rendered, kept; // reused every block, so the audio thread doesn't allocate

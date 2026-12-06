@@ -57,7 +57,7 @@ namespace
                     const auto message = "test section '" + name + "' ran past its " + String (budgetMs / 1000)
                                        + " s budget, while: " + mlog::getActivity() + ". Giving up.";
                     mlog::write ("FATAL", message);
-                    std::cout << "\nFATAL: " << message << std::endl;
+                    std::cout << "\nFATAL: " << message << '\n';
                     std::_Exit (4);
                 }
             }
@@ -99,7 +99,7 @@ int main (int argc, char* argv[])
     for (int i = 1; i < argc; ++i)
         args.add (String::fromUTF8 (argv[i]));
 
-    ScopedJuceInitialiser_GUI juceInitialiser;
+    const ScopedJuceInitialiser_GUI juceInitialiser;
 
     if (args.contains ("--scan-one"))
         return runScanOneChild (args);
@@ -115,7 +115,10 @@ int main (int argc, char* argv[])
     // The integration tests also scan LV2 plugins built to crash, hang and output
     // NaN. The helper processes inherit this variable.
     if (category == "integration")
+    {
+        // NOLINTNEXTLINE(concurrency-mt-unsafe): no other thread has started yet
         setenv ("LV2_PATH", (String (MINIHOST_FIXTURE_DIR) + "/lv2").toRawUTF8(), 1);
+    }
 
     testutil::outDir().createDirectory();
     const auto logFile = testutil::outDir().getChildFile ("tests.log");
@@ -153,7 +156,7 @@ int main (int argc, char* argv[])
         std::cout << (result->failures == 0 ? "  PASS  " : "  FAIL  ") << result->unitTestName << " / "
                   << result->subcategoryName << "  (" << result->passes << " checks"
                   << (result->failures > 0 ? ", " + String (result->failures) + " failed" : String()) << ")\n";
-        for (auto& message : result->messages)
+        for (const auto& message : result->messages)
             std::cout << "        " << message << "\n";
     }
     std::cout << "===== " << passed << " checks passed, " << failed << " failed =====\n"

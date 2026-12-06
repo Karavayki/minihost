@@ -65,9 +65,9 @@ private:
     double samplesPerStep (const pattern::Pattern&) const;
     double stepsAt (juce::int64 sampleInPattern) const;
     juce::int64 sampleOf (double steps) const;
-    double swingOffset (const pattern::Pattern&, int step) const;
-    double untilNextTrig (const pattern::Pattern&, int step) const;
     void collectEvents (const pattern::Pattern&, juce::int64 from, juce::int64 to, juce::int64 boundary);
+    void collectHits (const pattern::Pattern&, int step, int pass, double nominal, juce::int64 from, juce::int64 to);
+    void addEvent (const Event&);
     void playEvents (juce::MidiBuffer&, juce::int64 blockStart, juce::int64 from, juce::int64 to, int channel);
     void noteOff (juce::MidiBuffer&, juce::int64 blockStart, juce::int64 at, int channel);
 
@@ -100,6 +100,6 @@ private:
     std::array<int, pattern::maxSteps> decidedPass {};
     std::array<bool, pattern::maxSteps> decision {};
 
-    std::array<Event, 512> events;
+    std::array<Event, 512> events {};
     int numEvents = 0;
 };

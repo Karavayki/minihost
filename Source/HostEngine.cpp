@@ -494,7 +494,7 @@ void HostEngine::loadPlugin (int slot, const PluginDescription& desc, const Memo
     mlog::setActivity ("loading plugin " + desc.name);
     const auto start = Time::getMillisecondCounter();
 
-    std::weak_ptr<int> engineAlive = alive;
+    const std::weak_ptr<int> engineAlive = alive;
     formatManager.createPluginInstanceAsync (desc, sampleRate, blockSize,
         [this, engineAlive, slot, generation, desc, state, bypassed, start] (std::unique_ptr<AudioPluginInstance> plugin,
                                                                              const String& error)
@@ -671,7 +671,7 @@ void HostEngine::connectAudio (NodeID from, NodeID to)
 
     // Up to two channels. A mono output feeds both inputs of a stereo plugin.
     for (int ch = 0; ch < jmin (2, ins) && outs > 0; ++ch)
-        graph.addConnection ({ { from, jmin (ch, outs - 1) }, { to, ch } }, UpdateKind::none);
+        graph.addConnection ({ { .nodeID = from, .channelIndex = jmin (ch, outs - 1) }, { .nodeID = to, .channelIndex = ch } }, UpdateKind::none);
 }
 
 void HostEngine::rebuildConnections()
@@ -682,13 +682,13 @@ void HostEngine::rebuildConnections()
     // Live MIDI goes through the sequencer, which passes it on and can record it.
     // The metronome goes straight to the output.
     constexpr int midi = AudioProcessorGraph::midiChannelIndex;
-    graph.addConnection ({ { midiInNode->nodeID, midi }, { sequencerNode->nodeID, midi } }, UpdateKind::none);
+    graph.addConnection ({ { .nodeID = midiInNode->nodeID, .channelIndex = midi }, { .nodeID = sequencerNode->nodeID, .channelIndex = midi } }, UpdateKind::none);
     connectAudio (metronomeNode->nodeID, audioOutNode->nodeID);
 
     StringArray chain;
     if (const auto& synth = slots[synthSlot]; synth.node != nullptr)
     {
-        graph.addConnection ({ { sequencerNode->nodeID, midi }, { synth.node->nodeID, midi } }, UpdateKind::none);
+        graph.addConnection ({ { .nodeID = sequencerNode->nodeID, .channelIndex = midi }, { .nodeID = synth.node->nodeID, .channelIndex = midi } }, UpdateKind::none);
 
         std::optional<NodeID> previous;
         for (auto& s : slots)
@@ -703,7 +703,8 @@ void HostEngine::rebuildConnections()
             chain.add (s.node->getProcessor()->getName());
         }
 
-        connectAudio (*previous, audioOutNode->nodeID);
+        if (previous)
+            connectAudio (*previous, audioOutNode->nodeID);
     }
 
     graph.rebuild();
@@ -723,12 +724,12 @@ String HostEngine::getScanStatus() const
     return scanThread != nullptr ? scanThread->getStatus() : String();
 }
 
-void HostEngine::startScan (FileSearchPath overridePaths)
+void HostEngine::startScan (const FileSearchPath& overridePaths)
 {
     if (isScanning())
         return;
 
-    std::weak_ptr<int> engineAlive = alive;
+    const std::weak_ptr<int> engineAlive = alive;
     ScanThread::Callbacks callbacks;
     callbacks.saveResults = [this] { saveScanResults(); };
     callbacks.finished = [this, engineAlive]
@@ -739,7 +740,7 @@ void HostEngine::startScan (FileSearchPath overridePaths)
 
     scanThread = std::make_unique<ScanThread> (formatManager, knownPlugins, rejected,
                                                options.dataDir.getChildFile ("scan-crash-guard.txt"),
-                                               std::move (overridePaths), std::move (callbacks));
+                                               overridePaths, std::move (callbacks));
     scanThread->startThread();
     sendChangeMessage();
 }
@@ -777,12 +778,12 @@ void HostEngine::saveSession()
     root.setAttribute ("gate", seq.gate.load());
     root.setAttribute ("channel", seq.midiChannel.load());
     root.setAttribute ("scale", seq.scale.load());
-    root.setAttribute ("quantizeRecording", seq.quantizeRecording.load());
-    root.setAttribute ("keys", seq.keysEnabled.load());
+    root.setAttribute ("quantizeRecording", (int) seq.quantizeRecording.load());
+    root.setAttribute ("keys", (int) seq.keysEnabled.load());
     root.setAttribute ("keysTranspose", seq.keysTranspose.load());
-    root.setAttribute ("countIn", timeline->countIn.load());
+    root.setAttribute ("countIn", (int) timeline->countIn.load());
     root.setAttribute ("beatsPerBar", timeline->beatsPerBar.load());
-    root.setAttribute ("click", click->enabled.load());
+    root.setAttribute ("click", (int) click->enabled.load());
     root.setAttribute ("clickVolume", (double) click->volume.load());
     root.setAttribute ("programChangeChannel", seq.programChangeChannel.load());
     root.setAttribute ("mode", seq.mode.load() == (int) StepSequencer::Mode::pattern ? "pattern" : "simple");
@@ -793,7 +794,7 @@ void HostEngine::saveSession()
     for (auto& step : seq.steps)
     {
         auto* e = steps->createNewChildElement ("Step");
-        e->setAttribute ("on", step.on.load());
+        e->setAttribute ("on", (int) step.on.load());
         e->setAttribute ("note", step.note.load());
         e->setAttribute ("velocity", step.velocity.load());
     }
@@ -806,7 +807,7 @@ void HostEngine::saveSession()
 
         auto* e = root.createNewChildElement ("Slot");
         e->setAttribute ("index", i);
-        e->setAttribute ("bypassed", s.node->isBypassed());
+        e->setAttribute ("bypassed", (int) s.node->isBypassed());
         // The description we loaded from. The instance's own points at the .so
         // inside a VST3 bundle, which can't be loaded again.
         e->addChildElement (s.desc.createXml().release());
@@ -825,7 +826,7 @@ void HostEngine::saveSession()
 
 PluginDescription HostEngine::findInstalledPlugin (const PluginDescription& saved) const
 {
-    for (auto& d : knownPlugins.getTypes())
+    for (const auto& d : knownPlugins.getTypes())
         if (d.pluginFormatName == saved.pluginFormatName && d.name == saved.name
             && (d.uniqueId == saved.uniqueId || d.deprecatedUid == saved.deprecatedUid))
             return d;

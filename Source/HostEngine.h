@@ -45,6 +45,7 @@ public:
     // The Pattern sequencer's patterns. Edit them here, then call patternsChanged()
     // so the audio thread plays the new version.
     pattern::Project& patternProject()  { return patterns; }
+    const pattern::Project& patternProject() const { return patterns; }
     void patternsChanged();
 
     // Copy, paste, clear, temporary save and reload for the patterns above
@@ -70,7 +71,7 @@ public:
 
     //==============================================================================
     // Scanning
-    void startScan (juce::FileSearchPath overridePaths = {});
+    void startScan (const juce::FileSearchPath& overridePaths = {});
     bool isScanning() const;
     juce::String getScanStatus() const;
     const RejectedPlugins& getRejected() const { return rejected; }

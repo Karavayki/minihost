@@ -1,0 +1,5 @@
+# Tests use the checks in ../.clang-tidy, with these differences.
+InheritParentConfig: true
+Checks:
+  # Sample positions in tests are products of small ints, far below the int range.
+  - -bugprone-implicit-widening-of-multiplication-result

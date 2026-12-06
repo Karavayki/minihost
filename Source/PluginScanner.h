@@ -41,7 +41,7 @@ public:
 
     // overridePaths: scan these folders instead of the standard ones (VST3 only; used by tests)
     ScanThread (juce::AudioPluginFormatManager&, juce::KnownPluginList&, RejectedPlugins&,
-                juce::File deadMansPedal, juce::FileSearchPath overridePaths, Callbacks);
+                juce::File deadMansPedal, const juce::FileSearchPath& overridePaths, Callbacks);
     ~ScanThread() override;
 
     juce::String getStatus() const;

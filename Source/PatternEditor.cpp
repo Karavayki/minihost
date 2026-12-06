@@ -1,5 +1,8 @@
 #include "PatternEditor.h"
 
+#include <algorithm>
+#include <numeric>
+
 using namespace juce;
 
 namespace pattern
@@ -10,22 +13,22 @@ namespace pattern
 
         std::vector<int> pageSteps (int page)
         {
-            std::vector<int> steps;
-            for (int i = 0; i < stepsPerPage; ++i)
-                steps.push_back (page * stepsPerPage + i);
+            std::vector<int> steps ((size_t) stepsPerPage);
+            std::iota (steps.begin(), steps.end(), page * stepsPerPage);
             return steps;
         }
 
         std::vector<int> selectedOrTarget (const Selection& s)
         {
             std::vector<int> steps;
-            for (int step : s.steps)
+            for (const int step : s.steps)
                 if (isPositiveAndBelow (step, maxSteps))
                     steps.push_back (step);
             if (steps.empty())
                 steps.push_back (jlimit (0, maxSteps - 1, s.target));
-            std::sort (steps.begin(), steps.end());
-            steps.erase (std::unique (steps.begin(), steps.end()), steps.end());
+            std::ranges::sort (steps);
+            const auto [duplicates, end] = std::ranges::unique (steps);
+            steps.erase (duplicates, end);
             return steps;
         }
 
@@ -85,8 +88,8 @@ namespace pattern
             case Scope::page:
             {
                 const int page = validPage (s.page);
-                for (int step : pageSteps (page))
-                    c.steps.push_back ({ step - page * stepsPerPage, p.trigs[(size_t) step] });
+                for (const int step : pageSteps (page))
+                    c.steps.emplace_back (step - page * stepsPerPage, p.trigs[(size_t) step]);
                 c.source = pageName (index, page);
                 break;
             }
@@ -94,8 +97,8 @@ namespace pattern
             case Scope::steps:
             {
                 const auto steps = selectedOrTarget (s);
-                for (int step : steps)
-                    c.steps.push_back ({ step - steps.front(), p.trigs[(size_t) step] });
+                for (const int step : steps)
+                    c.steps.emplace_back (step - steps.front(), p.trigs[(size_t) step]);
                 c.source = patternName (index) + " " + describeSteps (steps);
                 break;
             }
@@ -188,13 +191,16 @@ namespace pattern
         if (steps.empty())
             p.trigs.fill (Trig()); // the pattern's settings stay
         else
-            for (int step : steps)
+            for (const int step : steps)
                 p.trigs[(size_t) step] = Trig();
 
-        return remember (Command::clear, index, steps, before, p,
-                         "clear " + (s.scope == Scope::pattern ? patternName (index)
-                                   : s.scope == Scope::page    ? pageName (index, validPage (s.page))
-                                                               : patternName (index) + " " + describeSteps (steps)));
+        auto what = patternName (index);
+        if (s.scope == Scope::page)
+            what = pageName (index, validPage (s.page));
+        else if (s.scope == Scope::steps)
+            what << " " << describeSteps (steps);
+
+        return remember (Command::clear, index, steps, before, p, "clear " + what);
     }
 
     //==============================================================================
@@ -212,8 +218,9 @@ namespace pattern
         if (repeats (Command::reload, index, {}, project))
             return undo (project);
 
-        const bool fromTempSave = tempSaves[(size_t) index].has_value();
-        const auto& source = fromTempSave ? *tempSaves[(size_t) index] : saved[(size_t) index];
+        const auto& tempSave = tempSaves[(size_t) index];
+        const bool fromTempSave = tempSave.has_value();
+        const auto& source = tempSave ? *tempSave : saved[(size_t) index];
         auto& p = project.patterns[(size_t) index];
 
         if (p == source)
@@ -246,7 +253,12 @@ namespace pattern
 
     String Editor::undo (Project& project)
     {
-        jassert (last.has_value());
+        if (! last)
+        {
+            jassertfalse; // only what repeats() found is undone
+            return {};
+        }
+
         project.patterns[(size_t) last->pattern] = last->before;
         const auto what = "undo " + last->description;
         last.reset();
@@ -256,7 +268,7 @@ namespace pattern
     String Editor::remember (Command command, int pattern, std::vector<int> steps, const Pattern& before, const Pattern& after,
                              const String& description)
     {
-        last = Change { command, pattern, std::move (steps), before, after, description };
+        last = Change { .command = command, .pattern = pattern, .steps = std::move (steps), .before = before, .after = after, .description = description };
         return description;
     }
 }

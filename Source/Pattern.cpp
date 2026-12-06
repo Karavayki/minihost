@@ -63,7 +63,7 @@ namespace pattern
 
     String speedName (int speedIndex)
     {
-        static const char* names[] = { "1/8x", "1/4x", "1/2x", "3/4x", "1x", "3/2x", "2x" };
+        static const char* const names[] = { "1/8x", "1/4x", "1/2x", "3/4x", "1x", "3/2x", "2x" };
         return names[jlimit (0, numSpeeds - 1, speedIndex)];
     }
 
@@ -77,7 +77,7 @@ namespace pattern
 
     const std::vector<double>& lengthChoices()
     {
-        static const std::vector<double> choices { 0.125, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, infinite };
+        const static std::vector<double> choices { 0.125, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, infinite };
         return choices;
     }
 
@@ -128,7 +128,7 @@ namespace pattern
             }
             if (! (t.retrig == Retrig()))
             {
-                e.setAttribute ("rtOn", t.retrig.on);
+                e.setAttribute ("rtOn", (int) t.retrig.on);
                 e.setAttribute ("rtRate", t.retrig.rateIndex);
                 e.setAttribute ("rtLen", t.retrig.length);
                 e.setAttribute ("rtFade", t.retrig.fade);
@@ -166,22 +166,22 @@ namespace pattern
             if (p == defaults)
                 continue; // only patterns that were changed are written
 
-            auto* pe = xml->createNewChildElement ("Pattern");
-            pe->setAttribute ("index", i);
-            pe->setAttribute ("length", p.length);
-            pe->setAttribute ("speed", p.speedIndex);
-            pe->setAttribute ("change", p.changeLength);
-            pe->setAttribute ("bpm", p.bpm);
-            pe->setAttribute ("swing", p.swing);
-            pe->setAttribute ("chance", p.chance);
+            auto* patternXml = xml->createNewChildElement ("Pattern");
+            patternXml->setAttribute ("index", i);
+            patternXml->setAttribute ("length", p.length);
+            patternXml->setAttribute ("speed", p.speedIndex);
+            patternXml->setAttribute ("change", p.changeLength);
+            patternXml->setAttribute ("bpm", p.bpm);
+            patternXml->setAttribute ("swing", p.swing);
+            patternXml->setAttribute ("chance", p.chance);
 
             for (int s = 0; s < maxSteps; ++s)
             {
                 if (p.trigs[(size_t) s].on)
                 {
-                    auto* te = pe->createNewChildElement ("Trig");
-                    te->setAttribute ("step", s);
-                    writeTrig (*te, p.trigs[(size_t) s]);
+                    auto* trigXml = patternXml->createNewChildElement ("Trig");
+                    trigXml->setAttribute ("step", s);
+                    writeTrig (*trigXml, p.trigs[(size_t) s]);
                 }
             }
         }
@@ -189,7 +189,7 @@ namespace pattern
         if (! chain.empty())
         {
             StringArray indices;
-            for (int i : chain)
+            for (const int i : chain)
                 indices.add (String (i));
             xml->setAttribute ("chain", indices.joinIntoString (" "));
         }
@@ -201,23 +201,23 @@ namespace pattern
     {
         *this = Project();
 
-        for (auto* pe : xml.getChildWithTagNameIterator ("Pattern"))
+        for (auto* patternXml : xml.getChildWithTagNameIterator ("Pattern"))
         {
-            const int index = pe->getIntAttribute ("index", -1);
+            const int index = patternXml->getIntAttribute ("index", -1);
             if (! isPositiveAndBelow (index, numPatterns))
                 continue;
 
             auto& p = patterns[(size_t) index];
-            p.length = jlimit (1, maxSteps, pe->getIntAttribute ("length", 16));
-            p.speedIndex = jlimit (0, numSpeeds - 1, pe->getIntAttribute ("speed", normalSpeed));
-            p.changeLength = jlimit (0, 1024, pe->getIntAttribute ("change"));
-            p.bpm = jlimit (0.0, 300.0, pe->getDoubleAttribute ("bpm"));
-            p.swing = jlimit (50, 80, pe->getIntAttribute ("swing", 50));
-            p.chance = jlimit (0, 100, pe->getIntAttribute ("chance", 100));
+            p.length = jlimit (1, maxSteps, patternXml->getIntAttribute ("length", 16));
+            p.speedIndex = jlimit (0, numSpeeds - 1, patternXml->getIntAttribute ("speed", normalSpeed));
+            p.changeLength = jlimit (0, 1024, patternXml->getIntAttribute ("change"));
+            p.bpm = jlimit (0.0, 300.0, patternXml->getDoubleAttribute ("bpm"));
+            p.swing = jlimit (50, 80, patternXml->getIntAttribute ("swing", 50));
+            p.chance = jlimit (0, 100, patternXml->getIntAttribute ("chance", 100));
 
-            for (auto* te : pe->getChildWithTagNameIterator ("Trig"))
-                if (const int step = te->getIntAttribute ("step", -1); isPositiveAndBelow (step, maxSteps))
-                    p.trigs[(size_t) step] = readTrig (*te);
+            for (auto* trigXml : patternXml->getChildWithTagNameIterator ("Trig"))
+                if (const int step = trigXml->getIntAttribute ("step", -1); isPositiveAndBelow (step, maxSteps))
+                    p.trigs[(size_t) step] = readTrig (*trigXml);
         }
 
         for (auto& token : StringArray::fromTokens (xml.getStringAttribute ("chain"), " ", ""))
@@ -288,7 +288,7 @@ namespace pattern
     String describeChain (const std::vector<int>& chain)
     {
         StringArray names;
-        for (int index : chain)
+        for (const int index : chain)
             names.add (patternName (index));
         return names.isEmpty() ? String ("empty") : names.joinIntoString (" ");
     }
@@ -299,13 +299,13 @@ namespace pattern
         const double local = std::fmod (jmax (0.0, stepsIntoPattern), (double) patternLength);
         const double nearest = std::floor (local + 0.5);
         const int nudge = quantizeNote ? 0 : jlimit (-maxNudge, maxNudge, (int) std::round ((local - nearest) * 24.0));
-        return { (int) nearest % patternLength, nudge };
+        return { .step = (int) nearest % patternLength, .nudge = nudge };
     }
 
     double nearestLength (double steps)
     {
         double best = 1.0;
-        for (double choice : lengthChoices())
+        for (const double choice : lengthChoices())
             if (choice > 0.0 && std::abs (choice - steps) < std::abs (best - steps))
                 best = choice;
         return best;

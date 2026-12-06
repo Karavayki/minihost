@@ -71,7 +71,7 @@ public:
     juce::Slider& getChanceSlider()                  { return chanceSlider; }
     juce::Slider& getConditionValue()                { return conditionValue; }
     TempoSlider& getTempoSlider()                    { return tempoSlider; }
-    juce::Button& getScopeButton (pattern::Scope s)  { return s == pattern::Scope::steps ? scopeSteps : s == pattern::Scope::page ? scopePage : scopePattern; }
+    juce::Button& getScopeButton (pattern::Scope);
     juce::Button& getCopyButton()                    { return copyButton; }
     juce::Button& getPasteButton()                   { return pasteButton; }
     juce::Button& getClearButton()                   { return clearButton; }
@@ -94,6 +94,8 @@ private:
     class StepButton;
 
     pattern::Pattern& edited();
+    const pattern::Pattern& edited() const;
+    size_t editedIndex() const;
     pattern::Trig& selectedTrig() { return edited().trigs[(size_t) selectedStep]; }
     void changed();               // publish and refresh after an edit
     void clickStep (int indexOnPage);
@@ -120,6 +122,10 @@ private:
     void refreshSteps();
     void refreshInspector();
     void refreshPatternControls();
+    void refreshPatternButtons();
+    void refreshChain();
+    void refreshStatus();
+    bool isPlayingPatterns() const;
     void timerCallback() override;
 
     HostEngine& engine;

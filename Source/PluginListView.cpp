@@ -36,7 +36,7 @@ void PluginListView::refresh()
     for (const bool instruments : { true, false })
     {
         StringArray lines;
-        for (auto& d : types)
+        for (const auto& d : types)
             if (d.isInstrument == instruments)
                 lines.add ("  " + d.name + "  (" + d.manufacturerName + ", " + d.pluginFormatName + ")");
 
@@ -46,7 +46,7 @@ void PluginListView::refresh()
     s << "Rejected: " << (int) rejected.size() << "\n";
     if (! rejected.empty())
         s << "  These crashed, hung or produced invalid audio when MiniHost test-ran them, so they're not offered.\n";
-    for (auto& r : rejected)
+    for (const auto& r : rejected)
         s << "  " << r.name << "  (" << r.format << "): " << r.reason << "\n";
 
     text.setText (s, false);

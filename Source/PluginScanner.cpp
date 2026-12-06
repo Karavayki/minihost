@@ -162,9 +162,9 @@ void PluginFileScanner::scanFinished()
 
 //==============================================================================
 ScanThread::ScanThread (AudioPluginFormatManager& f, KnownPluginList& l, RejectedPlugins& r,
-                        File pedal, FileSearchPath paths, Callbacks c)
+                        File pedal, const FileSearchPath& paths, Callbacks c)
     : Thread ("plugin-scan"), formats (f), list (l), rejected (r),
-      deadMansPedal (std::move (pedal)), overridePaths (std::move (paths)), callbacks (std::move (c))
+      deadMansPedal (std::move (pedal)), overridePaths (paths), callbacks (std::move (c))
 {
 }
 
@@ -208,7 +208,7 @@ void ScanThread::run()
     if (untested > 0)       summary << ", " << untested << " not tested because the scan was stopped";
 
     mlog::info ("scan: " + summary);
-    for (auto& f : failedFiles)
+    for (const auto& f : failedFiles)
         mlog::warn ("scan: blacklisted " + f);
 
     setStatus (summary);
@@ -242,13 +242,13 @@ StringArray ScanThread::scanFiles()
                 break;
         }
 
-        for (auto& f : scanner.getFailedFiles())
+        for (const auto& f : scanner.getFailedFiles())
             list.addToBlacklist (f);
     }
 
     // Files whose helper crashed or timed out end up on the blacklist
     StringArray failed;
-    for (auto& f : list.getBlacklistedFiles())
+    for (const auto& f : list.getBlacklistedFiles())
         if (! blacklistBefore.contains (f))
             failed.add (f);
     return failed;
@@ -304,7 +304,7 @@ void ScanThread::testNewPlugins (const StringArray& knownBefore, int& rejectedCo
 
         auto outcome = it->second;
         if (outcome.isOk() && badBinaries.contains (binaryOf (d)))
-            outcome = { "crashed", "another plugin in " + binaryOf (d) + " crashed or hung" };
+            outcome = { .status = "crashed", .detail = "another plugin in " + binaryOf (d) + " crashed or hung" };
 
         if (! outcome.isOk())
         {
@@ -326,8 +326,8 @@ int runScanOneChild (const StringArray& args)
 
     exitWithParent();
 
-    const auto formatName = args[i + 1];
-    const auto file = args[i + 2];
+    const auto& formatName = args[i + 1];
+    const auto& file = args[i + 2];
     const File resultFile (args[i + 3]);
     mlog::init (File (args[i + 4]), false);
     mlog::setActivity ("scanning " + file);
@@ -344,7 +344,7 @@ int runScanOneChild (const StringArray& args)
     if (format == nullptr)
     {
         mlog::error ("scan helper: unknown format " + formatName);
-        result.setAttribute ("ok", false);
+        result.setAttribute ("ok", 0);
         result.writeTo (resultFile);
         mlog::shutdown();
         return 3;
@@ -355,7 +355,7 @@ int runScanOneChild (const StringArray& args)
     for (auto* d : found)
         result.addChildElement (d->createXml().release());
 
-    result.setAttribute ("ok", true);
+    result.setAttribute ("ok", 1);
     result.writeTo (resultFile);
     mlog::info ("scan helper: " + String (found.size()) + " plugins in " + file);
     mlog::shutdown();

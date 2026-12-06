@@ -34,5 +34,5 @@ namespace mlog
 
     // For tests: exit the process if the UI stays frozen this long, rather
     // than leaving it hanging until the test runner's timeout.
-    void setAbortAfterStallMs (int milliseconds);
+    void setAbortAfterStallMs (int ms);
 }

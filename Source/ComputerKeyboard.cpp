@@ -40,7 +40,7 @@ bool ComputerKeyboard::update()
         {
             const auto key = (juce_wchar) row[i];
             const bool down = KeyPress::isKeyCurrentlyDown ((int) key);
-            const bool sounds = sounding.count (key) > 0;
+            const bool sounds = sounding.contains (key);
             if (down && ! sounds && ! shortcut)
                 changed |= press (key);
             else if (! down && sounds)
@@ -56,7 +56,7 @@ bool ComputerKeyboard::press (juce_wchar key)
     const int semitone = semitoneOf (key);
     if (semitone < 0 || ! seq.keysEnabled.load())
         return false;
-    if (sounding.count (key) > 0)
+    if (sounding.contains (key))
         return true; // already held
 
     const int note = jlimit (0, 127, 60 + semitone + seq.keysTranspose.load());

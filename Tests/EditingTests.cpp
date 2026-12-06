@@ -20,11 +20,11 @@ namespace
 
     Selection steps (int patternIndex, std::vector<int> selected, int target)
     {
-        return { Scope::steps, patternIndex, target / stepsPerPage, std::move (selected), target };
+        return { .scope = Scope::steps, .pattern = patternIndex, .page = target / stepsPerPage, .steps = std::move (selected), .target = target };
     }
 
-    Selection page (int patternIndex, int pageIndex)   { return { Scope::page, patternIndex, pageIndex, {}, pageIndex * stepsPerPage }; }
-    Selection whole (int patternIndex)                 { return { Scope::pattern, patternIndex, 0, {}, 0 }; }
+    Selection page (int patternIndex, int pageIndex)   { return { .scope = Scope::page, .pattern = patternIndex, .page = pageIndex, .steps = {}, .target = pageIndex * stepsPerPage }; }
+    Selection whole (int patternIndex)                 { return { .scope = Scope::pattern, .pattern = patternIndex, .page = 0, .steps = {}, .target = 0 }; }
 
     std::vector<int> stepsOn (const Pattern& p)
     {
@@ -58,10 +58,10 @@ namespace
 
     bool contains (const MidiBuffer& midi, const std::function<bool (const MidiMessage&, int)>& match)
     {
-        for (const auto meta : midi)
-            if (match (meta.getMessage(), meta.samplePosition))
-                return true;
-        return false;
+        return std::ranges::any_of (midi, [&match] (const MidiMessageMetadata& meta)
+        {
+            return match (meta.getMessage(), meta.samplePosition);
+        });
     }
 }
 
@@ -150,7 +150,7 @@ public:
             Editor editor;
             auto& p = project->patterns[3];
             p.setLength (32);
-            for (int i : { 0, 3, 8, 16, 20 })
+            for (const int i : { 0, 3, 8, 16, 20 })
                 p.trigs[(size_t) i] = trig (60 + i);
             p.swing = 70;
             const auto original = p;
@@ -327,10 +327,10 @@ public:
             {
                 std::vector<std::pair<int, MidiMessage>> in;
                 if (at == pass / 2)
-                    in.push_back ({ 123, MidiMessage::programChange (1, 1) });
+                    in.emplace_back (123, MidiMessage::programChange (1, 1));
                 for (const auto meta : process (seq, in, block))
                     if (meta.getMessage().isNoteOn())
-                        noteOns.push_back ({ at + meta.samplePosition, meta.getMessage().getNoteNumber() });
+                        noteOns.emplace_back (at + meta.samplePosition, meta.getMessage().getNoteNumber());
             }
 
             expect (noteOns == std::vector<std::pair<int64, int>> { { 0, 48 }, { pass, 60 } },
@@ -475,6 +475,9 @@ public:
     }
 };
 
-static PatternEditingTests patternEditingTests;
-static ProgramChangeTests programChangeTests;
-static DecimalTempoTests decimalTempoTests;
+namespace
+{
+    PatternEditingTests patternEditingTests;
+    ProgramChangeTests programChangeTests;
+    DecimalTempoTests decimalTempoTests;
+}

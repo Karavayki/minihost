@@ -62,7 +62,7 @@ public:
 
         PositionInfo info;
         info.setBpm (bpm);
-        info.setTimeSignature (TimeSignature { perBar, 4 });
+        info.setTimeSignature (TimeSignature { .numerator = perBar, .denominator = 4 });
         info.setTimeInSamples (position);
         info.setTimeInSeconds (seconds);
         info.setPpqPosition (beats);

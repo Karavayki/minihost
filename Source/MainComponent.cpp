@@ -171,7 +171,7 @@ MainComponent::MainComponent (HostEngine& e) : engine (e), patternView (e), keyb
         {
             if (dynamic_cast<Button*> (child) != nullptr || dynamic_cast<ComboBox*> (child) != nullptr)
                 child->setWantsKeyboardFocus (false);
-            leaveKeysToWindow (*child);
+            leaveKeysToWindow (*child); // NOLINT(clang-analyzer-core.NonNullParamChecker): children are never null
         }
     };
     leaveKeysToWindow (*this);
@@ -365,10 +365,10 @@ void MainComponent::refreshSlots()
         const bool loaded = ! engine.isSlotEmpty (i);
 
         String text = name;
-        if (name.isEmpty())
-            text = problem.isNotEmpty() ? "Didn't load. Click to choose another plugin"
-                 : i == HostEngine::synthSlot ? "Empty. Click to choose a synth"
-                                              : "Empty. Click to choose an effect";
+        if (name.isEmpty() && problem.isNotEmpty())
+            text = "Didn't load. Click to choose another plugin";
+        else if (name.isEmpty())
+            text = i == HostEngine::synthSlot ? "Empty. Click to choose a synth" : "Empty. Click to choose an effect";
 
         row.plugin.setButtonText (text);
         row.plugin.setTooltip (problem);
@@ -392,23 +392,31 @@ void MainComponent::refreshStatus()
     audioStatus.setText (engine.getAudioStatus(), dontSendNotification);
     audioStatus.setColour (Label::textColourId, ! deviceMode || engine.isAudioRunning() ? quietText : audioDown);
 
-    String text;
-    if (engine.isScanning())
-        text = engine.getScanStatus();
-    else if (engine.getLastError().isNotEmpty())
-        text = engine.getLastError();
-    else if (deviceMode && ! engine.isAudioRunning())
-        text = "Audio isn't running. Choose an output in Audio setup.";
-    else if (engine.knownPlugins.getNumTypes() == 0)
-        text = "No plugins yet. Click Scan plugins.";
-    else if (engine.isSlotEmpty (HostEngine::synthSlot))
-        text = "Choose a synth in the Synth row, then press Play or Space.";
-    else if (engine.getScanStatus().isNotEmpty())
-        text = engine.getScanStatus();
-    else
-        text = "Space starts and stops. Click a step number to turn it on or off.";
+    status.setText (chooseStatusText(), dontSendNotification);
+}
 
-    status.setText (text, dontSendNotification);
+// The most useful thing to tell the user now: a scan's progress first, its result last
+String MainComponent::chooseStatusText() const
+{
+    if (engine.isScanning())
+        return engine.getScanStatus();
+
+    if (engine.getLastError().isNotEmpty())
+        return engine.getLastError();
+
+    if (engine.getOptions().openAudioDevice && ! engine.isAudioRunning())
+        return "Audio isn't running. Choose an output in Audio setup.";
+
+    if (engine.knownPlugins.getNumTypes() == 0)
+        return "No plugins yet. Click Scan plugins.";
+
+    if (engine.isSlotEmpty (HostEngine::synthSlot))
+        return "Choose a synth in the Synth row, then press Play or Space.";
+
+    if (const auto scanResult = engine.getScanStatus(); scanResult.isNotEmpty())
+        return scanResult;
+
+    return "Space starts and stops. Click a step number to turn it on or off.";
 }
 
 void MainComponent::changeListenerCallback (ChangeBroadcaster*)
@@ -460,7 +468,7 @@ void MainComponent::showSlotMenu (int slot)
     menu.addSeparator();
     menu.addItem (1, "Clear slot", ! engine.isSlotEmpty (slot));
 
-    SafePointer<MainComponent> safeThis (this);
+    const SafePointer<MainComponent> safeThis (this);
     menu.showMenuAsync (PopupMenu::Options().withTargetComponent (slots[(size_t) slot].plugin),
                         [safeThis, slot, choices] (int result)
                         {

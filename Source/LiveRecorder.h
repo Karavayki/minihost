@@ -24,8 +24,8 @@ public:
     void noteOn (int pattern, double stepsIntoPattern, int patternLength, int note, int velocity, bool quantize)
     {
         const auto place = pattern::placeNote (stepsIntoPattern, patternLength, quantize);
-        push ({ pattern, place.step, place.nudge, note, velocity, 1.0, false });
-        held[(size_t) (note & 127)] = { true, pattern, place.step, stepsIntoPattern };
+        push ({ .pattern = pattern, .step = place.step, .nudge = place.nudge, .note = note, .velocity = velocity, .length = 1.0, .released = false });
+        held[(size_t) (note & 127)] = { .down = true, .pattern = pattern, .step = place.step, .startSteps = stepsIntoPattern };
     }
 
     void noteOff (int pattern, double stepsIntoPattern, int note)
@@ -37,7 +37,7 @@ public:
         h.down = false;
         const double length = stepsIntoPattern - h.startSteps;
         if (h.pattern == pattern && length > 0.0) // across a pattern change the length is unknown; keep 1 step
-            push ({ pattern, h.step, 0, note, 0, pattern::nearestLength (length), true });
+            push ({ .pattern = pattern, .step = h.step, .nudge = 0, .note = note, .velocity = 0, .length = pattern::nearestLength (length), .released = true });
     }
 
     void forgetHeldNotes()
@@ -50,10 +50,10 @@ public:
     // Message thread: the queued notes, oldest first
     std::vector<Note> takeAll()
     {
-        std::vector<Note> notes;
         const auto scope = fifo.read (fifo.getNumReady());
-        for (int i = 0; i < scope.blockSize1; ++i) notes.push_back (queue[(size_t) (scope.startIndex1 + i)]);
-        for (int i = 0; i < scope.blockSize2; ++i) notes.push_back (queue[(size_t) (scope.startIndex2 + i)]);
+        std::vector<Note> notes;
+        notes.reserve ((size_t) (scope.blockSize1 + scope.blockSize2));
+        scope.forEach ([&] (int index) { notes.push_back (queue[(size_t) index]); });
         return notes;
     }
 

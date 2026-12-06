@@ -1,0 +1,120 @@
+# clang-tidy checks for MiniHost's own code. Every check turned off says why.
+Checks:
+  - -*
+  - clang-analyzer-*
+  - bugprone-*
+  - concurrency-*
+  - cppcoreguidelines-*
+  - misc-*
+  - modernize-*
+  - performance-*
+  - readability-*
+
+  # Note and velocity, or a step and a nudge, are both ints by nature, and the
+  # parameter names say which is which.
+  - -bugprone-easily-swappable-parameters
+
+  # Small constexpr lookup tables are clearer as C arrays than as std::array.
+  - -cppcoreguidelines-avoid-c-arrays
+  - -modernize-avoid-c-arrays
+
+  # Musical and layout constants (12 semitones, 127, 24 clock ticks a beat, pixel sizes)
+  # read better where they're used. Constants used in more than one place are named.
+  - -cppcoreguidelines-avoid-magic-numbers
+  - -readability-magic-numbers
+
+  # JUCE registers each unit test through a static instance.
+  - -cppcoreguidelines-avoid-non-const-global-variables
+
+  # Public std::atomic settings are how the GUI hands values to the audio thread.
+  - -cppcoreguidelines-non-private-member-variables-in-classes
+  - -misc-non-private-member-variables-in-classes
+
+  # JUCE's ownership-taking functions take raw pointers; gsl::owner isn't used.
+  - -cppcoreguidelines-owning-memory
+
+  # Audio buffers are arrays of raw float pointers, indexed and walked as JUCE intends.
+  - -cppcoreguidelines-pro-bounds-array-to-pointer-decay
+  - -cppcoreguidelines-pro-bounds-constant-array-index
+  - -cppcoreguidelines-pro-bounds-pointer-arithmetic
+
+  # C-style casts between arithmetic types are the house style, as in JUCE.
+  - -cppcoreguidelines-pro-type-cstyle-cast
+
+  # jassert and the other JUCE macros expand to variadic calls.
+  - -cppcoreguidelines-pro-type-vararg
+
+  # JUCE's module headers include each other; the include-what-you-use rules don't fit.
+  - -misc-include-cleaner
+
+  # Trailing return types aren't the house style.
+  - -modernize-use-trailing-return-type
+
+  # One-statement bodies go without braces, as in JUCE.
+  - -readability-braces-around-statements
+
+  # Short names are fine in short scopes: i, s, t.
+  - -readability-identifier-length
+
+  # Related ints may share a declaration: int pattern = 0, step = 0;
+  - -readability-isolate-declaration
+
+  # 0.0f, as in JUCE.
+  - -readability-uppercase-literal-suffix
+
+  # The analyzer can't follow JUCE's HeapBlock allocations, and reports AudioBuffer's
+  # own channel table as written out of bounds.
+  - -clang-analyzer-security.ArrayBound
+
+  # Indexes are worked out in int, JUCE's type for counts, and converted once at the
+  # subscript: trigs[(size_t) (page * stepsPerPage + i)]. They are small and never
+  # negative, so converting the sum loses nothing.
+  - -bugprone-misplaced-widening-cast
+
+  # Parameters a function doesn't use are left unnamed, as in JUCE. A name would make
+  # the compiler warn that it's unused.
+  - -readability-named-parameter
+
+  # Nothing is marked [[nodiscard]]: the check asks for it on every getter, where a
+  # discarded result is harmless.
+  - -modernize-use-nodiscard
+
+  # a + b * c needs no parentheses to be read correctly.
+  - -readability-math-missing-parentheses
+
+  # Enums are few and never stored in bulk, so their size doesn't matter.
+  - -performance-enum-size
+
+  # Components and players hold references to the engine and the settings they work
+  # on, which outlive them, as JUCE components do.
+  - -cppcoreguidelines-avoid-const-or-ref-data-members
+
+  # JUCE classes say they can't be copied with JUCE_DECLARE_NON_COPYABLE, which deletes
+  # copying and leaves the destructor to the base class. The check then asks for an
+  # empty destructor in every one of them.
+  - -cppcoreguidelines-special-member-functions
+
+WarningsAsErrors: '*'
+HeaderFilterRegex: '/(Source|Tests)/'
+FormatStyle: none
+
+CheckOptions:
+  readability-identifier-naming.NamespaceCase: lower_case
+  readability-identifier-naming.ClassCase: CamelCase
+  readability-identifier-naming.StructCase: CamelCase
+  readability-identifier-naming.UnionCase: CamelCase
+  readability-identifier-naming.EnumCase: CamelCase
+  readability-identifier-naming.TypeAliasCase: CamelCase
+  readability-identifier-naming.TypedefCase: CamelCase
+  readability-identifier-naming.TemplateParameterCase: CamelCase
+  readability-identifier-naming.FunctionCase: camelBack
+  readability-identifier-naming.MethodCase: camelBack
+  readability-identifier-naming.VariableCase: camelBack
+  readability-identifier-naming.ParameterCase: camelBack
+  readability-identifier-naming.MemberCase: camelBack
+  readability-identifier-naming.ConstantCase: camelBack
+  readability-identifier-naming.EnumConstantCase: camelBack
+  readability-identifier-naming.MacroDefinitionCase: UPPER_CASE
+  readability-identifier-naming.MacroDefinitionPrefix: MINIHOST_
+  cppcoreguidelines-special-member-functions.AllowMissingMoveFunctionsWhenCopyIsDeleted: true
+  cppcoreguidelines-special-member-functions.AllowSoleDefaultDtor: true

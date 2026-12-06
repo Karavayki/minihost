@@ -85,19 +85,19 @@ public:
 
             expect (! tap.tap (5000).has_value(), "a 2 s pause starts a new count");
             expectEquals (tap.tapsSoFar(), 1);
-            for (double t : { 5010.0, 5020.0 }) tap.tap (t);
+            for (const double t : { 5010.0, 5020.0 }) tap.tap (t);
             expectEquals (tap.tap (5030).value_or (0), 300.0, "clamped to 300 BPM");
         }
 
         beginTest ("a played note lands on the nearest step, with the rest as nudge");
         {
             using pattern::placeNote;
-            expect (placeNote (3.0, 16, false) == pattern::Placement { 3, 0 });
-            expect (placeNote (3.25, 16, false) == pattern::Placement { 3, 6 }, "a quarter step late");
-            expect (placeNote (3.6, 16, false) == pattern::Placement { 4, -10 }, "early for the next step");
-            expect (placeNote (3.25, 16, true) == pattern::Placement { 3, 0 }, "on the grid when quantizing");
-            expect (placeNote (15.8, 16, false) == pattern::Placement { 0, -5 }, "just before the loop: step 1, early");
-            expect (placeNote (21.0, 16, false) == pattern::Placement { 5, 0 }, "the second pass wraps");
+            expect (placeNote (3.0, 16, false) == pattern::Placement { .step = 3, .nudge = 0 });
+            expect (placeNote (3.25, 16, false) == pattern::Placement { .step = 3, .nudge = 6 }, "a quarter step late");
+            expect (placeNote (3.6, 16, false) == pattern::Placement { .step = 4, .nudge = -10 }, "early for the next step");
+            expect (placeNote (3.25, 16, true) == pattern::Placement { .step = 3, .nudge = 0 }, "on the grid when quantizing");
+            expect (placeNote (15.8, 16, false) == pattern::Placement { .step = 0, .nudge = -5 }, "just before the loop: step 1, early");
+            expect (placeNote (21.0, 16, false) == pattern::Placement { .step = 5, .nudge = 0 }, "the second pass wraps");
         }
 
         beginTest ("a held note's length is rounded to the nearest length the trig can have");
@@ -174,7 +174,7 @@ public:
 
         beginTest ("the click sounds on every beat, accented on each bar's first");
         {
-            for (int perBar : { 4, 3 })
+            for (const int perBar : { 4, 3 })
             {
                 StepSequencer seq;
                 Transport transport (seq);
@@ -243,7 +243,7 @@ public:
         {
             StepSequencer seq;
             seq.prepareToPlay (rate, block);
-            for (bool playing : { false, true })
+            for (const bool playing : { false, true })
             {
                 seq.playing = playing;
                 AudioBuffer<float> audio (2, block);
@@ -278,7 +278,7 @@ public:
             expectEquals (p.trigs[9].nudge, 6);
             expectEquals (p.trigs[9].length, 4.0);
             int trigsOn = 0;
-            for (auto& t : p.trigs) trigsOn += t.on ? 1 : 0;
+            for (const auto& t : p.trigs) trigsOn += t.on ? 1 : 0;
             expectEquals (trigsOn, 2, "nothing else recorded");
             expectEquals ((int) engine.sequencer().recorder.overflows.load(), 0);
         }
@@ -329,7 +329,7 @@ public:
             expect (p.trigs[0].on && p.trigs[0].note == 60, "the note on the bar line is step 1");
             expectEquals (p.trigs[0].nudge, 0, "exactly one bar late, not a sample more");
             int trigsOn = 0;
-            for (auto& t : p.trigs) trigsOn += t.on ? 1 : 0;
+            for (const auto& t : p.trigs) trigsOn += t.on ? 1 : 0;
             expectEquals (trigsOn, 1, "the note played while counting in isn't recorded");
         }
 
@@ -400,10 +400,14 @@ public:
             keys.releaseAll();
             expect (! keys.release ('x') && ! keys.release ('i'));
         }
+
     }
 };
 
-static LiveTimingTests liveTimingTests;
-static TransportAndClickTests transportAndClickTests;
-static LiveRecordingTests liveRecordingTests;
-static ComputerKeyboardTests computerKeyboardTests;
+namespace
+{
+    LiveTimingTests liveTimingTests;
+    TransportAndClickTests transportAndClickTests;
+    LiveRecordingTests liveRecordingTests;
+    ComputerKeyboardTests computerKeyboardTests;
+}

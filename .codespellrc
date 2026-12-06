@@ -1,0 +1,5 @@
+[codespell]
+# Names in this code that codespell takes for misspellings: countIn, positionOf, sord
+# (an LV2 library), and "ons" as in note-ons.
+ignore-words-list = countin,ons,positionof,sord
+skip = ./.git,./build,./build-*,./external,*.xml

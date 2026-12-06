@@ -1,4 +1,7 @@
 #include "PatternPlayer.h"
+#include <algorithm>
+#include <tuple>
+#include <utility>
 
 using namespace juce;
 using namespace pattern;
@@ -6,6 +9,29 @@ using namespace pattern;
 namespace
 {
     constexpr int64 never = std::numeric_limits<int64>::max();
+
+    // How far a step is delayed by swing, in steps. Swing delays every second step;
+    // at 50% the steps are evenly spaced.
+    double swingOffset (const Pattern& p, int step)
+    {
+        return step % 2 == 1 ? (jlimit (50, 80, p.swing) - 50) / 50.0 : 0.0;
+    }
+
+    // Steps from this one to the next trig that is on, or the pattern length if none is
+    double untilNextTrig (const Pattern& p, int step)
+    {
+        for (int distance = 1; distance < p.length; ++distance)
+            if (p.trigs[(size_t) ((step + distance) % p.length)].on)
+                return distance;
+        return p.length;
+    }
+
+    // How long a trig's retrigs go on, in steps: their own length, or up to the next trig
+    double retrigSpan (const Pattern& p, int step)
+    {
+        const auto& retrig = p.trigs[(size_t) step].retrig;
+        return retrig.length > 0.0 ? retrig.length : untilNextTrig (p, step);
+    }
 }
 
 PatternPlayer::PatternPlayer (std::atomic<double>& t, const std::atomic<int>& s, std::atomic<uint64>& n)
@@ -37,20 +63,6 @@ double PatternPlayer::stepsAt (int64 sampleInPattern) const
 int64 PatternPlayer::sampleOf (double steps) const
 {
     return anchorSample + (int64) std::ceil ((steps - anchorSteps) * anchorSamplesPerStep - 1e-6);
-}
-
-double PatternPlayer::swingOffset (const Pattern& p, int step) const
-{
-    // Swing delays every second step; at 50% the steps are evenly spaced
-    return step % 2 == 1 ? (jlimit (50, 80, p.swing) - 50) / 50.0 : 0.0;
-}
-
-double PatternPlayer::untilNextTrig (const Pattern& p, int step) const
-{
-    for (int distance = 1; distance < p.length; ++distance)
-        if (p.trigs[(size_t) ((step + distance) % p.length)].on)
-            return distance;
-    return p.length;
 }
 
 //==============================================================================
@@ -175,7 +187,7 @@ void PatternPlayer::collectEvents (const Pattern& p, int64 from, int64 to, int64
     double longestRetrig = 0.0;
     for (int step = 0; step < length; ++step)
         if (const auto& t = p.trigs[(size_t) step]; t.on && t.retrig.on)
-            longestRetrig = jmax (longestRetrig, t.retrig.length > 0.0 ? t.retrig.length : untilNextTrig (p, step));
+            longestRetrig = jmax (longestRetrig, retrigSpan (p, step));
 
     const double firstStep = stepsAt (from - activatedAt) - 2.0 - longestRetrig;
     const double lastStep = stepsAt (to - activatedAt) + 2.0;
@@ -188,49 +200,51 @@ void PatternPlayer::collectEvents (const Pattern& p, int64 from, int64 to, int64
     {
         for (int step = 0; step < length; ++step)
         {
-            const auto& t = p.trigs[(size_t) step];
+            // A step at or after the change point belongs to the next pattern
             const double nominal = (double) pass * length + step;
-            if (! t.on || nominal >= boundarySteps) // that step belongs after the change point
-                continue;
-
-            const double onset = nominal + swingOffset (p, step) + t.nudge / 24.0;
-            const double interval = retrigInterval (t.retrig.rateIndex);
-            const double span = t.retrig.on ? (t.retrig.length > 0.0 ? t.retrig.length : untilNextTrig (p, step)) : 0.0;
-            const int hits = t.retrig.on ? jmax (1, (int) std::ceil (span / interval - 1e-9)) : 1;
-
-            for (int hit = 0; hit < hits; ++hit)
-            {
-                auto sample = activatedAt + sampleOf (onset + hit * interval);
-                if (pass == 0 && sample < activatedAt)
-                    sample = activatedAt; // a first step nudged early plays at the start
-
-                if (sample < from || sample >= to)
-                    continue;
-
-                if (numEvents == (int) events.size())
-                {
-                    droppedEvents.fetch_add (1, std::memory_order_relaxed); // logged by the engine
-                    continue;
-                }
-
-                const int velocity = t.retrig.on ? (int) retrigVelocity (t.velocity, t.retrig.fade, hit * interval / span)
-                                                 : t.velocity;
-                const double hitLength = ! t.retrig.on ? t.length
-                                       : t.length > 0.0 ? jmin (t.length, interval) : interval;
-
-                events[(size_t) numEvents++] = { sample, step, pass, hit, t.note, velocity, hitLength };
-            }
+            if (p.trigs[(size_t) step].on && nominal < boundarySteps)
+                collectHits (p, step, pass, nominal, from, to);
         }
     }
 
     // In time order; at the same sample, in step order
     std::sort (events.begin(), events.begin() + numEvents, [] (const Event& a, const Event& b)
     {
-        if (a.sample != b.sample) return a.sample < b.sample;
-        if (a.pass != b.pass)     return a.pass < b.pass;
-        if (a.step != b.step)     return a.step < b.step;
-        return a.hit < b.hit;
+        return std::tie (a.sample, a.pass, a.step, a.hit) < std::tie (b.sample, b.pass, b.step, b.hit);
     });
+}
+
+void PatternPlayer::collectHits (const Pattern& p, int step, int pass, double nominal, int64 from, int64 to)
+{
+    const auto& t = p.trigs[(size_t) step];
+    const double onset = nominal + swingOffset (p, step) + t.nudge / 24.0;
+    const double interval = retrigInterval (t.retrig.rateIndex);
+    const double span = t.retrig.on ? retrigSpan (p, step) : 0.0;
+    const int hits = t.retrig.on ? jmax (1, (int) std::ceil (span / interval - 1e-9)) : 1;
+
+    for (int hit = 0; hit < hits; ++hit)
+    {
+        auto sample = activatedAt + sampleOf (onset + hit * interval);
+        if (pass == 0 && sample < activatedAt)
+            sample = activatedAt; // a first step nudged early plays at the start
+
+        if (sample < from || sample >= to)
+            continue;
+
+        if (t.retrig.on)
+            addEvent ({ .sample = sample, .step = step, .pass = pass, .hit = hit, .note = t.note, .velocity = (int) retrigVelocity (t.velocity, t.retrig.fade, hit * interval / span),
+                        .length = t.length > 0.0 ? jmin (t.length, interval) : interval });
+        else
+            addEvent ({ .sample = sample, .step = step, .pass = pass, .hit = hit, .note = t.note, .velocity = t.velocity, .length = t.length });
+    }
+}
+
+void PatternPlayer::addEvent (const Event& e)
+{
+    if (std::cmp_less (numEvents, events.size()))
+        events[(size_t) numEvents++] = e;
+    else
+        droppedEvents.fetch_add (1, std::memory_order_relaxed); // logged by the engine
 }
 
 void PatternPlayer::playEvents (MidiBuffer& midi, int64 blockStart, int64 from, int64 to, int channel)
@@ -256,7 +270,7 @@ void PatternPlayer::playEvents (MidiBuffer& midi, int64 blockStart, int64 from, 
             }
             else
             {
-                plays = evaluate (condition, { e.pass + 1, fill.load(), previousResult, random.nextFloat() });
+                plays = evaluate (condition, { .pass = e.pass + 1, .fill = fill.load(), .previousResult = previousResult, .random = random.nextFloat() });
                 if (updatesPrevious (condition.type))
                     previousResult = plays;
             }
@@ -296,7 +310,7 @@ PatternPlayer::Position PatternPlayer::positionOf (int sampleInBlock, int blockL
 {
     const int length = playing != nullptr ? playing->patterns[(size_t) active].length : 16;
     const int64 inPattern = jmax ((int64) 0, now - blockLength + sampleInBlock - activatedAt);
-    return { active, length, stepsAt (inPattern) };
+    return { .pattern = active, .length = length, .steps = stepsAt (inPattern) };
 }
 
 void PatternPlayer::stop (MidiBuffer& midi, int channel)

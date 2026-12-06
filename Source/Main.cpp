@@ -43,7 +43,7 @@ public:
 
         if (args.contains ("--autoplay"))
         {
-            juce::Component::SafePointer<juce::Component> content (mainWindow->getContentComponent());
+            const juce::Component::SafePointer<juce::Component> content (mainWindow->getContentComponent());
             juce::Timer::callAfterDelay (1500, [content]
             {
                 if (auto* main = dynamic_cast<MainComponent*> (content.getComponent()))

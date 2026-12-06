@@ -81,7 +81,8 @@ private:
     void timerCallback() override;
 
     void refreshPattern();
-    void refreshNote (int step);
+    void refreshNote (int i);
+    juce::String chooseStatusText() const;
     void refreshScaleNotice();
     void refreshSlots();
     void refreshStatus();
