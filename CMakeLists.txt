@@ -1,12 +1,14 @@
-cmake_minimum_required(VERSION 3.22)
+cmake_minimum_required(VERSION 3.25)
 project(MiniHost VERSION 2.0.0 LANGUAGES C CXX)
 
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# JUCE is vendored as a git checkout (tag 8.0.15) in external/JUCE.
-add_subdirectory(external/JUCE)
+# JUCE is vendored as a git checkout (tag 8.0.15) in external/JUCE. Its headers are
+# system headers to our code, so their warnings don't show up among ours.
+add_subdirectory(external/JUCE SYSTEM)
 
 # Code shared by the app and the test runner
 set(MINIHOST_CORE_SOURCES

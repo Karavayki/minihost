@@ -17,6 +17,9 @@ Install the build tools and libraries once (Ubuntu or Debian):
 sudo apt install cmake ninja-build libasound2-dev libjack-jackd2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libgtk-3-dev
 ```
 
+MiniHost needs CMake 3.25 or newer and a C++20 compiler. It's built and tested with
+GCC 15 and Clang 21.
+
 JUCE 8.0.15 lives in `external/JUCE`. If that folder is missing:
 
 ```bash
