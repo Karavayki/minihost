@@ -6,7 +6,7 @@
 #include "PatternPlayer.h"
 #include "LiveRecorder.h"
 #include "Timeline.h"
-#include <juce_audio_devices/juce_audio_devices.h>
+#include "KeyboardQueue.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -38,7 +38,6 @@ public:
 
     StepSequencer() : AudioProcessor (BusesProperties()) // MIDI in and out, no audio
     {
-        keyboard.reset (44100.0);
         live.ensureSize (4096);
         rendered.ensureSize (4096);
         kept.ensureSize (4096);
@@ -81,8 +80,8 @@ public:
     std::atomic<int> lastProgramChange { -1 };        // the newest one taken, for the message thread; it resets it
     std::atomic<juce::uint64> programChanges { 0 };   // taken, counted for the log and the tests
 
-    // Message thread: a note from the computer keyboard
-    void addKeyboardNote (const juce::MidiMessage& m) { keyboard.addMessageToQueue (m); }
+    // Message thread: a note from the computer keyboard, played now
+    void addKeyboardNote (const juce::MidiMessage& m) { keyboard.push (m, juce::Time::getMillisecondCounterHiRes()); }
 
     // The transport, for the count-in. Without one, playback starts at once.
     void setTimeline (const Timeline* t) { timeline = t; }
@@ -108,7 +107,7 @@ public:
     void prepareToPlay (double newSampleRate, int) override
     {
         sampleRate = newSampleRate > 0 ? newSampleRate : 44100.0;
-        keyboard.reset (sampleRate);
+        keyboard.clear();
         simple.prepare (sampleRate);
         patterns.prepare (sampleRate);
     }
@@ -132,7 +131,9 @@ public:
         live.clear();
         live.addEvents (midi, 0, numSamples, 0);
         if (keysEnabled.load())
-            keyboard.removeNextBlockOfMessages (live, numSamples);
+            keyboard.popInto (live, numSamples, sampleRate, juce::Time::getMillisecondCounterHiRes());
+        else
+            keyboard.clear();
         takeProgramChanges();
         midi.clear();
         midi.addEvents (live, 0, numSamples, 0);
@@ -357,7 +358,7 @@ private:
         return simple;
     }
 
-    juce::MidiMessageCollector keyboard; // computer-keyboard notes, from the message thread
+    KeyboardQueue keyboard; // computer-keyboard notes, from the message thread
     juce::MidiBuffer live, rendered, kept; // reused every block, so the audio thread doesn't allocate
     const Timeline* timeline = nullptr;
 

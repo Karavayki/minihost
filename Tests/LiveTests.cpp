@@ -6,6 +6,7 @@
 #include "Metronome.h"
 #include "TapTempo.h"
 #include "LiveRecorder.h"
+#include "KeyboardQueue.h"
 #include <thread>
 
 using namespace juce;
@@ -57,6 +58,23 @@ namespace
 
     MidiMessage on (int note, int velocity = 100) { return MidiMessage::noteOn (1, note, (uint8) velocity); }
     MidiMessage off (int note)                    { return MidiMessage::noteOff (1, note); }
+
+    // Each event's sample position and note number
+    std::vector<std::pair<int, int>> placed (const MidiBuffer& midi)
+    {
+        std::vector<std::pair<int, int>> events;
+        for (const auto metadata : midi)
+            events.emplace_back (metadata.samplePosition, metadata.getMessage().getNoteNumber());
+        return events;
+    }
+
+    String describe (const MidiBuffer& midi)
+    {
+        StringArray events;
+        for (const auto& [position, note] : placed (midi))
+            events.add (String (note) + " at " + String (position));
+        return events.joinIntoString (", ");
+    }
 
     // The first sample on the left channel that isn't silent, or -1
     int firstSound (const AudioBuffer<float>& buffer)
@@ -441,6 +459,88 @@ public:
             expect (! keys.release ('x') && ! keys.release ('i'));
         }
 
+        beginTest ("keyboard notes keep their spacing and order, a block late");
+        {
+            // At 48 kHz a millisecond is 48 samples. Each note goes as far before the end
+            // of the block as it is old; a note older than the block goes on its first sample.
+            KeyboardQueue queue;
+            const double now = 10000.0;
+            queue.push (MidiMessage::noteOn (1, 60, (uint8) 100), now - 10.0);
+            queue.push (MidiMessage::noteOff (1, 60), now - 5.0);
+            queue.push (MidiMessage::noteOn (1, 62, (uint8) 90), now);
+            queue.push (MidiMessage::noteOn (1, 64, (uint8) 80), now + 1.0); // a clock running ahead
+            MidiBuffer midi;
+            queue.popInto (midi, 512, rate, now);
+            expect (placed (midi) == std::vector<std::pair<int, int>> { { 32, 60 }, { 272, 60 }, { 511, 62 }, { 511, 64 } },
+                    describe (midi));
+
+            midi.clear();
+            queue.popInto (midi, 512, rate, now + 20.0);
+            expect (midi.isEmpty(), "each note is taken once");
+
+            for (const int note : { 70, 71, 72 })
+                queue.push (MidiMessage::noteOn (1, note, (uint8) 100), now - 1000.0 + note);
+            queue.popInto (midi, 512, rate, now);
+            expect (placed (midi) == std::vector<std::pair<int, int>> { { 0, 70 }, { 0, 71 }, { 0, 72 } }, describe (midi));
+        }
+
+        beginTest ("a full keyboard queue counts the notes it drops, and clear forgets the rest");
+        {
+            KeyboardQueue queue;
+            for (int i = 0; i < KeyboardQueue::capacity + 10; ++i)
+                queue.push (MidiMessage::noteOn (1, i % 128, (uint8) 100), 0.0);
+            expectEquals ((int) queue.dropped.load(), 11, "the queue holds one note fewer than its capacity");
+
+            MidiBuffer midi;
+            queue.popInto (midi, 512, rate, 0.0);
+            expectEquals (midi.getNumEvents(), KeyboardQueue::capacity - 1);
+
+            queue.push (MidiMessage::noteOn (1, 60, (uint8) 100), 0.0);
+            queue.clear();
+            midi.clear();
+            queue.popInto (midi, 512, rate, 0.0);
+            expect (midi.isEmpty(), "cleared");
+        }
+
+        beginTest ("keyboard notes reach the audio thread whole and in order");
+        {
+            // A second thread takes notes, as the audio thread does, while this one plays
+            // them. Each note's number and velocity hold its place in the sequence. In a
+            // ThreadSanitizer build this also checks the queue for data races.
+            constexpr int numNotes = 16384; // 14 bits: 7 in the note number, 7 in the velocity
+            KeyboardQueue queue;
+            std::atomic<bool> finished { false };
+            std::vector<int> received;
+            received.reserve ((size_t) numNotes);
+
+            std::thread audio ([&]
+            {
+                MidiBuffer midi;
+                midi.ensureSize (4096);
+                auto take = [&]
+                {
+                    midi.clear();
+                    queue.popInto (midi, 512, rate, Time::getMillisecondCounterHiRes());
+                    for (const auto metadata : midi)
+                    {
+                        const auto m = metadata.getMessage();
+                        received.push_back (m.getNoteNumber() | (m.getVelocity() << 7));
+                    }
+                };
+                while (! finished)
+                    take();
+                take();
+            });
+
+            for (int i = 0; i < numNotes; ++i)
+                queue.push (MidiMessage::noteOn (1, i & 127, (uint8) (i >> 7)), Time::getMillisecondCounterHiRes());
+            finished = true;
+            audio.join();
+
+            expectEquals ((int) received.size() + (int) queue.dropped.load(), numNotes, "every note taken or counted as dropped");
+            expect (std::ranges::is_sorted (received) && std::ranges::adjacent_find (received) == received.end(),
+                    "notes arrive in the order played, each once");
+        }
     }
 };
 
