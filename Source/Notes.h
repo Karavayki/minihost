@@ -2,7 +2,7 @@
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
-// Note names, the sequencer's note range, and its two scales.
+// Note names, the sequencers' note ranges, and their three scales.
 //
 // Names use the convention where middle C (MIDI 60) is C3, so the range
 // C0..C5 is MIDI 24..84.
@@ -19,11 +19,26 @@ namespace notes
     constexpr int lowest = simpleRange.lowest;
     constexpr int highest = simpleRange.highest;
 
-    // C major and A minor use the same seven notes: the white keys.
-    enum class Scale { chromatic = 0, whiteKeys = 1 };
+    // C major and A minor use the same seven notes: the white keys. C minor is the
+    // natural minor: C D Eb F G Ab Bb. The values are saved in sessions.
+    enum class Scale { chromatic = 0, whiteKeys = 1, cMinor = 2 };
+    constexpr int numScales = 3;
 
-    inline Scale scaleFromInt (int value)   { return value == 1 ? Scale::whiteKeys : Scale::chromatic; }
-    inline juce::String scaleName (Scale s) { return s == Scale::chromatic ? "Chromatic" : "C major / A minor"; }
+    inline Scale scaleFromInt (int value)
+    {
+        return juce::isPositiveAndBelow (value, numScales) ? static_cast<Scale> (value) : Scale::chromatic;
+    }
+
+    inline juce::String scaleName (Scale s)
+    {
+        switch (s)
+        {
+            case Scale::whiteKeys: return "C major / A minor";
+            case Scale::cMinor:    return "C minor";
+            case Scale::chromatic: break;
+        }
+        return "Chromatic";
+    }
 
     inline juce::String toName (int midiNote)
     {
@@ -63,22 +78,51 @@ namespace notes
 
     inline bool inScale (int note, Scale s)
     {
-        if (s == Scale::chromatic)
-            return true;
+        //                                     C      C#     D      D#     E      F      F#     G      G#     A      A#     B
+        static constexpr bool whiteKey[12] = { true,  false, true,  false, true,  true,  false, true,  false, true,  false, true };
+        static constexpr bool inCMinor[12] = { true,  false, true,  true,  false, true,  false, true,  true,  false, true,  false };
 
-        static constexpr bool isWhite[12] = { true, false, true, false, true, true, false, true, false, true, false, true };
-        return isWhite[((note % 12) + 12) % 12];
+        const int pitchClass = ((note % 12) + 12) % 12;
+        switch (s)
+        {
+            case Scale::whiteKeys: return whiteKey[pitchClass];
+            case Scale::cMinor:    return inCMinor[pitchClass];
+            case Scale::chromatic: break;
+        }
+        return true;
     }
 
     // Clamps a note to the range, then moves it into the scale if needed: up one
-    // semitone if direction > 0, otherwise down one. Every black key sits between
-    // two white keys and both ends of each range are C, so the result is always
-    // in range and in the scale.
+    // semitone if direction > 0, otherwise down one. In each scale, every note outside
+    // it sits between two notes in it, and both ends of each range are C, so the
+    // result is always in range and in the scale.
     inline int snap (int note, Scale s, int direction = 0, Range range = simpleRange)
     {
         note = juce::jlimit (range.lowest, range.highest, note);
         if (inScale (note, s))
             return note;
         return direction > 0 ? note + 1 : note - 1;
+    }
+
+    // Why a step plays another note than the one entered, for tooltips:
+    // "C#3 isn't in C minor, so this step plays C3"
+    inline juce::String describeSnap (int entered, int played, Scale s)
+    {
+        return toName (entered) + " isn't in " + scaleName (s) + ", so this step plays " + toName (played);
+    }
+
+    // The line under the scale switch about steps that play another note than the one
+    // entered, or empty: "Steps 2 and 5 play the nearest note below in C minor. ..."
+    inline juce::String describeSnappedSteps (const juce::StringArray& stepNumbers, Scale s)
+    {
+        if (stepNumbers.isEmpty())
+            return {};
+
+        const bool one = stepNumbers.size() == 1;
+        auto list = stepNumbers.joinIntoString (", ");
+        if (! one)
+            list = list.upToLastOccurrenceOf (", ", false, false) + " and " + stepNumbers[stepNumbers.size() - 1];
+        return (one ? "Step " : "Steps ") + list + (one ? " plays" : " play") + " the nearest note below in "
+             + scaleName (s) + ". Chromatic plays the notes as entered.";
     }
 }

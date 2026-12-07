@@ -71,6 +71,7 @@ public:
             editSteps();
             noteRange();
             whiteKeyMode();
+            shapeSimpleSequence();
             patternSequencer();
             playLive();
             editPatterns();
@@ -163,73 +164,80 @@ private:
     {
         beginTest ("Play moves the playhead through every step and sound comes out");
         auto& ui = *window->content;
+        auto& view = ui.getSimpleView();
         auto& seq = engine->sequencer();
         expect (! seq.playing.load(), "not playing before Play is pressed");
-        for (auto& step : seq.steps)
-            step.on = true;
+        for (auto& step : engine->simpleSequence().steps)
+            step.gate = true;
+        engine->simpleSequenceChanged();
+        view.refresh();
         engine->meter.peakEver = 0.0f;
         const auto notesBefore = seq.notesSent.load();
-        const auto repaintsBefore = ui.getPlayheadRepaints();
+        const auto repaintsBefore = view.getPlayheadRepaints();
 
         ui.getPlayButton().triggerClick();
         std::set<int> stepsShown;
-        testutil::pumpFor (3000, &overall, [&] { stepsShown.insert (ui.getShownStep()); });
+        testutil::pumpFor (3000, &overall, [&] { stepsShown.insert (view.getShownStep()); });
         stepsShown.erase (-1);
 
         expect (ui.getPlayButton().getToggleState() && seq.playing.load(), "playing");
-        expectEquals ((int) stepsShown.size(), 8, "steps the playhead showed");
-        expect (ui.getPlayheadRepaints() - repaintsBefore >= 16, "the playhead was redrawn as it moved");
+        expectEquals ((int) stepsShown.size(), engine->simpleSequence().length, "steps the playhead showed");
+        expect (view.getPlayheadRepaints() - repaintsBefore >= 16, "the playhead was redrawn as it moved");
         expect (seq.notesSent.load() - notesBefore >= 16, "notes were sent");
         expect (engine->meter.peakEver.load() > 0.001f, "sound reached the output (peak " + String (engine->meter.peakEver.load()) + ")");
         expectEquals ((int) engine->meter.nonFiniteSamples.load(), 0);
 
-        for (int s = 0; s < StepSequencer::numSteps; ++s)
-            expect (ui.getPlayheadRepaintArea().contains (ui.getPlayheadBounds (s)),
+        for (int s = 0; s < simple::maxSteps; ++s)
+            expect (view.getPlayheadRepaintArea().contains (view.getPlayheadBounds (s)),
                     "step " + String (s + 1) + "'s playhead is inside the area that gets redrawn");
 
         // Check that the playhead is drawn: sample one of its pixels
-        if (const int shown = ui.getShownStep(); shown >= 0)
+        if (const int shown = view.getShownStep(); shown >= 0)
         {
-            const auto bounds = ui.getPlayheadBounds (shown);
-            const auto pixel = ui.createComponentSnapshot (bounds, true, 1.0f).getPixelAt (bounds.getWidth() / 2, bounds.getHeight() / 2);
+            const auto bounds = view.getPlayheadBounds (shown);
+            const auto pixel = view.createComponentSnapshot (bounds, true, 1.0f).getPixelAt (bounds.getWidth() / 2, bounds.getHeight() / 2);
             expect (pixel.getBlue() > 200 && pixel.getRed() < 160, "playhead pixel " + pixel.toDisplayString (true));
         }
     }
 
     void toggleSteps()
     {
-        beginTest ("step buttons turn steps on and off");
-        auto& ui = *window->content;
-        auto& seq = engine->sequencer();
-        const bool before = seq.steps[2].on.load();
-        ui.getStepButton (2).triggerClick();
+        beginTest ("step buttons turn notes on and off");
+        auto& view = window->content->getSimpleView();
+        const auto& steps = engine->simpleSequence().steps;
+        const bool before = steps[2].gate;
+        view.getStepButton (2).triggerClick();
         testutil::pumpFor (200, &overall);
-        expect (seq.steps[2].on.load() != before, "toggled");
-        ui.getStepButton (2).triggerClick();
+        expect (steps[2].gate != before, "toggled");
+        expect (view.getStepDetails (2).contains ("rest") == before, "details: " + view.getStepDetails (2));
+        view.getStepButton (2).triggerClick();
         testutil::pumpFor (200, &overall);
-        expect (seq.steps[2].on.load() == before, "toggled back");
+        expect (steps[2].gate == before, "toggled back");
     }
 
     void editSteps()
     {
-        beginTest ("note, velocity and tempo controls change the sequencer");
+        beginTest ("note, velocity, gate and tempo controls change the sequencer");
         auto& ui = *window->content;
-        auto& seq = engine->sequencer();
-        ui.getNoteKnob (3).setValue (72.0, sendNotificationSync);
-        ui.getVelocityKnob (3).setValue (33.0, sendNotificationSync);
+        auto& view = ui.getSimpleView();
+        const auto& steps = engine->simpleSequence().steps;
+        view.getNoteKnob (3).setValue (72.0, sendNotificationSync);
+        view.getVelocityKnob (3).setValue (33.0, sendNotificationSync);
+        view.getGateKnob (3).setValue (25.0, sendNotificationSync);
         ui.getBpmSlider().setValue (140.0, sendNotificationSync);
-        expectEquals (seq.steps[3].note.load(), 72);
-        expectEquals (seq.steps[3].velocity.load(), 33);
-        expectEquals (seq.bpm.load(), 140.0);
-        expectEquals (ui.getNoteKnob (3).getTextFromValue (72.0), String ("C4"));
-        expectEquals ((int) ui.getNoteKnob (3).getValueFromText ("D#2"), 51);
+        expectEquals (steps[3].note, 72);
+        expectEquals (steps[3].velocity, 33);
+        expectWithinAbsoluteError (steps[3].gateLength, 0.25, 1e-9);
+        expectEquals (engine->sequencer().bpm.load(), 140.0);
+        expectEquals (view.getStepDetails (3), String ("33, 25%"), "the values the knobs don't show");
+        expectEquals (view.getNoteKnob (3).getTextFromValue (72.0), String ("C4"));
+        expectEquals ((int) view.getNoteKnob (3).getValueFromText ("D#2"), 51);
     }
 
     void noteRange()
     {
         beginTest ("note knobs go from C0 to C5");
-        auto& ui = *window->content;
-        auto& knob = ui.getNoteKnob (0);
+        auto& knob = window->content->getSimpleView().getNoteKnob (0);
         expectEquals ((int) knob.getMinimum(), 24);
         expectEquals ((int) knob.getMaximum(), 84);
         expectEquals (knob.getTextFromValue (knob.getMinimum()), String ("C0"));
@@ -238,62 +246,143 @@ private:
         expectEquals ((int) knob.getValueFromText ("C-2"), 24, "a typed note below C0");
     }
 
+    // Button::triggerClick() posts the click, so the message loop has to run before it lands
+    void click (Button& b)
+    {
+        b.triggerClick();
+        testutil::pumpFor (60, &overall);
+    }
+
+    void chooseScale (notes::Scale s)
+    {
+        window->content->getScaleBox().setSelectedId ((int) s + 1, sendNotificationSync);
+        testutil::pumpFor (200, &overall);
+    }
+
     void whiteKeyMode()
     {
-        beginTest ("white-key mode shows which steps play a different note, and Chromatic brings the sharps back");
+        beginTest ("a scale shows which steps play another note, and Chromatic brings the sharps back");
         auto& ui = *window->content;
+        auto& view = ui.getSimpleView();
         auto& seq = engine->sequencer();
+        const auto& steps = engine->simpleSequence().steps;
         for (int i = 0; i < 8; ++i)
-            ui.getNoteKnob (i).setValue (60 + i, sendNotificationSync); // C3 to G3, with sharps
-        expect (ui.getScaleButton().getButtonText().startsWith ("Chromatic"), ui.getScaleButton().getButtonText());
+            view.getNoteKnob (i).setValue (60 + i, sendNotificationSync); // C3 to G3, with sharps
+        expectEquals (ui.getScaleBox().getText(), String ("Chromatic"));
         expect (ui.getScaleNotice().isEmpty(), "no notice in chromatic mode");
 
-        ui.getScaleButton().triggerClick();
-        testutil::pumpFor (200, &overall);
+        chooseScale (notes::Scale::whiteKeys);
         expectEquals (seq.scale.load(), (int) notes::Scale::whiteKeys);
-        expect (ui.getScaleButton().getButtonText().startsWith ("C major"), ui.getScaleButton().getButtonText());
+        expectEquals (ui.getScaleBox().getText(), String ("C major / A minor"));
 
         for (int i = 0; i < 8; ++i)
         {
             const bool sharp = ! notes::inScale (60 + i, notes::Scale::whiteKeys);
-            expectEquals (seq.steps[(size_t) i].note.load(), 60 + i, "the entered note is kept");
-            expectEquals ((int) ui.getNoteKnob (i).getValue(), seq.playedNote (i), "the knob shows the note played");
-            expect (ui.isNoteMarked (i) == sharp, "step " + String (i + 1) + (sharp ? " is marked" : " is not marked"));
-            const auto tooltip = ui.getNoteKnob (i).getTooltip();
+            expectEquals (steps[(size_t) i].note, 60 + i, "the entered note is kept");
+            expectEquals ((int) view.getNoteKnob (i).getValue(), engine->simpleSequence().playedNote (i, notes::Scale::whiteKeys),
+                          "the knob shows the note played");
+            expect (view.isNoteMarked (i) == sharp, "step " + String (i + 1) + (sharp ? " is marked" : " is not marked"));
+            const auto tooltip = view.getNoteKnob (i).getTooltip();
             expect (sharp ? tooltip.contains (notes::toName (60 + i)) : tooltip.isEmpty(), "tooltip: " + tooltip);
         }
 
         const auto notice = ui.getScaleNotice();
         logMessage ("    notice: " + notice);
-
-        // A picture of the window in this state, for people checking the result
-        const auto screenshot = testutil::outDir().getChildFile ("white-key-mode.png");
-        screenshot.deleteFile();
-        if (FileOutputStream out (screenshot); out.openedOk())
-            PNGImageFormat().writeImageToStream (ui.createComponentSnapshot (ui.getLocalBounds()), out);
-        expect (screenshot.getSize() > 0, "screenshot saved");
-        for (const auto* text : { "C3 instead of C#3", "D3 instead of D#3", "F3 instead of F#3", "Chromatic" })
+        for (const auto* text : { "Steps 2, 4 and 7 play", "C major / A minor", "Chromatic" })
             expect (notice.contains (text), "notice mentions '" + String (text) + "': " + notice);
 
         // Dragging, the scroll wheel and typing all go through snapValue
-        auto& knob = ui.getNoteKnob (0);
+        auto& knob = view.getNoteKnob (0);
         knob.setValue (60, sendNotificationSync);
         expectEquals ((int) knob.snapValue (61, Slider::absoluteDrag), 62, "turning up from C3 skips C#3");
         knob.setValue (62, sendNotificationSync);
         expectEquals ((int) knob.snapValue (61, Slider::absoluteDrag), 60, "turning down from D3 skips C#3");
         expectEquals ((int) knob.getValueFromText ("F#2"), 53, "typing F#2 gives F2");
+        knob.setValue (60, sendNotificationSync);
+
+        chooseScale (notes::Scale::cMinor);
+        expectEquals (seq.scale.load(), (int) notes::Scale::cMinor);
+        expectEquals ((int) view.getNoteKnob (4).getValue(), 63, "E3 plays D#3 in C minor");
+        expect (view.isNoteMarked (4) && ! view.isNoteMarked (3), "E3 is marked, D#3 isn't");
+        expectEquals ((int) view.getNoteKnob (0).snapValue (61, Slider::absoluteDrag), 62, "C minor knobs skip C#3 too");
 
         const auto notesBefore = seq.notesSent.load();
         testutil::pumpFor (1000, &overall);
         expect (seq.notesSent.load() > notesBefore, "still playing");
 
-        ui.getScaleButton().triggerClick();
-        testutil::pumpFor (200, &overall);
+        chooseScale (notes::Scale::chromatic);
         expectEquals (seq.scale.load(), (int) notes::Scale::chromatic);
         expect (ui.getScaleNotice().isEmpty(), "notice cleared: " + ui.getScaleNotice());
-        expectEquals ((int) ui.getNoteKnob (1).getValue(), 61, "step 2 shows C#3 again");
-        expect (! ui.isNoteMarked (1), "and is no longer marked");
-        expectEquals ((int) ui.getNoteKnob (1).snapValue (63, Slider::absoluteDrag), 63, "chromatic knobs don't skip");
+        expectEquals ((int) view.getNoteKnob (1).getValue(), 61, "step 2 shows C#3 again");
+        expect (! view.isNoteMarked (1), "and is no longer marked");
+        expectEquals ((int) view.getNoteKnob (1).snapValue (63, Slider::absoluteDrag), 63, "chromatic knobs don't skip");
+    }
+
+    // A user story through the Simple sequencer's own controls, while it plays
+    void shapeSimpleSequence()
+    {
+        beginTest ("the knob and button selectors, length, direction, a jump while playing, and Reset");
+        auto& ui = *window->content;
+        auto& view = ui.getSimpleView();
+        const auto& sequence = engine->simpleSequence();
+        using KnobMode = SimpleView::KnobMode;
+        using ButtonMode = SimpleView::ButtonMode;
+
+        click (view.getKnobModeButton (KnobMode::gateLength));
+        expect (! view.getKnobModeButton (KnobMode::note).getToggleState(), "Note is no longer lit");
+        expect (view.getGateKnob (0).isVisible() && ! view.getNoteKnob (0).isVisible(), "the knobs set gate lengths");
+        view.getGateKnob (0).setValue (80.0, sendNotificationSync);
+        expectWithinAbsoluteError (sequence.steps[0].gateLength, 0.8, 1e-9);
+        expect (view.getStepDetails (0).startsWith ("C3, "), "details show the note: " + view.getStepDetails (0));
+
+        click (view.getButtonModeButton (ButtonMode::slide));
+        expect (! view.getButtonModeButton (ButtonMode::gate).getToggleState(), "Gate is no longer lit");
+        click (view.getStepButton (1));
+        expect (sequence.steps[1].slide, "step 2 slides");
+        expect (view.getStepDetails (1).endsWith ("slide"), "details: " + view.getStepDetails (1));
+
+        click (view.getButtonModeButton (ButtonMode::active));
+        expect (view.getStepButton (1).getToggleState(), "the buttons show active steps");
+        click (view.getStepButton (3));
+        expect (! sequence.steps[3].active, "step 4 is skipped");
+
+        view.getLengthSlider().setValue (12.0, sendNotificationSync);
+        view.getDirectionBox().setSelectedId ((int) simple::Direction::pingPong + 1, sendNotificationSync);
+        view.getResolutionBox().setSelectedId ((int) simple::Resolution::eighth + 1, sendNotificationSync);
+        expectEquals (sequence.length, 12);
+        expect (sequence.direction == simple::Direction::pingPong, "ping-pong");
+        expect (sequence.resolution == simple::Resolution::eighth, "eighth notes");
+        expect (view.getStepButton (12).getAlpha() < 0.5f, "steps past the length are dimmed");
+
+        std::set<int> stepsShown;
+        testutil::pumpFor (3000, &overall, [&] { stepsShown.insert (view.getShownStep()); });
+        expect (! stepsShown.contains (3), "the skipped step never plays");
+        expect (! stepsShown.contains (12), "nothing past the length plays");
+
+        click (view.getButtonModeButton (ButtonMode::jump));
+        expect (! view.getStepButton (12).isEnabled(), "no jumping past the length");
+        click (view.getStepButton (9));
+        expect (testutil::pumpUntil ([&] { return view.getShownStep() == 9; }, 1000, &overall), "jumped to step 10");
+
+        // A picture of the window in this state, for people checking the result
+        const auto screenshot = testutil::outDir().getChildFile ("simple-sequencer.png");
+        screenshot.deleteFile();
+        if (FileOutputStream out (screenshot); out.openedOk())
+            PNGImageFormat().writeImageToStream (ui.createComponentSnapshot (ui.getLocalBounds()), out);
+        expect (screenshot.getSize() > 0, "screenshot saved");
+
+        click (view.getResetButton());
+        expect (std::ranges::all_of (sequence.steps, [] (const simple::Step& s) { return s.gate && s.active && ! s.slide; }),
+                "Reset: every gate on, every step active, no slides");
+        expectWithinAbsoluteError (sequence.steps[0].gateLength, 0.8, 1e-9, "gate lengths stay");
+
+        // Back to how the later stories expect it
+        view.getLengthSlider().setValue (8.0, sendNotificationSync);
+        view.getDirectionBox().setSelectedId ((int) simple::Direction::forward + 1, sendNotificationSync);
+        view.getResolutionBox().setSelectedId ((int) simple::Resolution::sixteenth + 1, sendNotificationSync);
+        click (view.getKnobModeButton (KnobMode::note));
+        click (view.getButtonModeButton (ButtonMode::gate));
+        expect (view.getNoteKnob (0).isVisible(), "the knobs set notes again");
     }
 
     void patternSequencer()
@@ -308,7 +397,7 @@ private:
         ui.getModeButton().triggerClick();
         testutil::pumpFor (300, &overall);
         expectEquals (seq.mode.load(), (int) StepSequencer::Mode::pattern);
-        expect (view.isVisible() && ! ui.getStepButton (0).isVisible(), "the pattern screen replaces the 8 knobs");
+        expect (view.isVisible() && ! ui.getSimpleView().isVisible(), "the pattern screen replaces the Simple sequencer");
         expect (ui.getModeButton().getButtonText().startsWith ("Pattern"), ui.getModeButton().getButtonText());
 
         // Enter trigs on steps 1, 5, 9 and 13 by clicking the grid
@@ -404,7 +493,7 @@ private:
         ui.getModeButton().triggerClick();
         testutil::pumpFor (300, &overall);
         expectEquals (seq.mode.load(), (int) StepSequencer::Mode::simple);
-        expect (ui.getStepButton (0).isVisible() && ! view.isVisible(), "back to the 8 knobs");
+        expect (ui.getSimpleView().isVisible() && ! view.isVisible(), "back to the Simple sequencer");
     }
 
     void playLive()
@@ -511,7 +600,6 @@ private:
         auto& view = ui.getPatternView();
         auto& project = engine->patternProject();
         const auto readLog = [] { return testutil::outDir().getChildFile ("tests.log").loadFileAsString(); };
-        const auto click = [&] (Button& b) { b.triggerClick(); testutil::pumpFor (60, &overall); };
         const auto press = [&] (const KeyPress& k) { ui.keyPressed (k); testutil::pumpFor (60, &overall); };
         const auto stepsOn = [&] (int index)
         {
@@ -664,7 +752,7 @@ private:
         ui.keyPressed (KeyPress (KeyPress::spaceKey));
         testutil::pumpFor (400, &overall);
         expect (! seq.playing.load() && ! ui.getPlayButton().getToggleState(), "stopped");
-        expectEquals (ui.getShownStep(), -1, "playhead cleared");
+        expectEquals (ui.getSimpleView().getShownStep(), -1, "playhead cleared");
 
         ui.keyPressed (KeyPress (KeyPress::spaceKey));
         testutil::pumpFor (400, &overall);

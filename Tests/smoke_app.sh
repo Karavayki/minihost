@@ -3,8 +3,9 @@
 #   1) First start: it logs the version it was built as, the window opens, the audio device
 #      starts, it quits cleanly and saves a session.
 #   2) Second start: it restores that session and quits cleanly.
-#   3) With the session the GUI test leaves behind (real plugins): it restores it,
-#      presses Play, and the log shows notes sent and sound at the output.
+#   3) With the session the GUI test leaves behind (real plugins), set to all 16 Simple
+#      steps in Ping-pong: it restores it, presses Play, the log shows notes sent and
+#      sound at the output, and the session is saved again with its 16 steps.
 #   4) With a session saved by MiniHost 1.0.0 (Tests/fixtures): it loads its plugins, plays
 #      it at its tempo and scale, and on quitting saves it in the v2 format.
 #   5) It opens that saved session again, with the same sequencer, tempo, scale and plugins.
@@ -66,13 +67,20 @@ grep -q "session: restored" "$LOG" || fail "run 2: the session wasn't restored"
 check_clean "run 2"
 
 if [ -f "$GUI_DATA/session.xml" ] && [ -f "$GUI_DATA/settings.xml" ]; then
-    echo "== smoke 3: real plugin session + autoplay"
+    echo "== smoke 3: real plugin session, all 16 Simple steps in Ping-pong, + autoplay"
     cp "$GUI_DATA/session.xml" "$GUI_DATA/settings.xml" "$OUT/"
+    SIXTEEN='<SimpleSequence length="16" direction="pingPong"'
+    sed -i -E "s|<SimpleSequence length=\"[0-9]+\" direction=\"[A-Za-z]+\"|$SIXTEEN|" "$OUT/session.xml"
+    grep -q "$SIXTEEN" "$OUT/session.xml" || fail "run 3: couldn't set 16 steps in the GUI test's session"
+    sed -i 's/ mode="pattern"/ mode="simple"/' "$OUT/session.xml"
     : >"$LOG"
     run --autoplay --quit-after 6; rc=$?
     [ $rc -eq 0 ] || fail "run 3 exit code $rc"
     grep -q "instantiated" "$LOG" || fail "run 3: no plugin loaded"
+    grep -q "session: restored 16 Simple steps" "$LOG" || fail "run 3: the 16 steps weren't restored"
     grep -q "autoplay pressing Play" "$LOG" || fail "run 3: autoplay didn't run"
+    grep -E "HB .*playing=1" "$LOG" | grep -q "mode=simple" || fail "run 3: not playing the Simple sequencer"
+    grep -q "$SIXTEEN" "$OUT/session.xml" || fail "run 3: the saved session lost the 16 steps or Ping-pong"
     check_played "run 3"
     check_clean "run 3"
 else

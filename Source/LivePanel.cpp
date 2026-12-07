@@ -1,13 +1,11 @@
 #include "LivePanel.h"
 #include "Log.h"
+#include "Palette.h"
 
 using namespace juce;
 
 namespace
 {
-    const Colour recordRed  { 0xffd23c3c };
-    const Colour liveOn     { 0xff3c8cd2 };
-
     void setUpToggle (TextButton& b, Colour on, const String& tip)
     {
         b.setClickingTogglesState (true);
@@ -33,28 +31,28 @@ LivePanel::LivePanel (HostEngine& e, ComputerKeyboard& k) : engine (e), keyboard
     auto& transport = engine.transport();
     auto& click = engine.metronome();
 
-    setUpToggle (recordButton, recordRed, "Record what you play into the pattern while it plays (Pattern sequencer)");
+    setUpToggle (recordButton, palette::recording, "Record what you play into the pattern while it plays (Pattern sequencer)");
     recordButton.onClick = [this]
     {
         engine.sequencer().recording = recordButton.getToggleState();
         mlog::info (String ("ui: record ") + (recordButton.getToggleState() ? "on" : "off"));
     };
 
-    setUpToggle (countInButton, liveOn, "Count in one bar before a recording starts");
+    setUpToggle (countInButton, palette::liveOn, "Count in one bar before a recording starts");
     countInButton.onClick = [this, &transport]
     {
         transport.countIn = countInButton.getToggleState();
         mlog::info (String ("ui: count-in ") + (countInButton.getToggleState() ? "on" : "off"));
     };
 
-    setUpToggle (onGridButton, liveOn, "Record notes exactly on the steps, without their timing offset");
+    setUpToggle (onGridButton, palette::liveOn, "Record notes exactly on the steps, without their timing offset");
     onGridButton.onClick = [this, &seq]
     {
         seq.quantizeRecording = onGridButton.getToggleState();
         mlog::info (String ("ui: record on grid ") + (onGridButton.getToggleState() ? "on" : "off"));
     };
 
-    setUpToggle (keysButton, liveOn, "Play from the computer keyboard: Z S X D C V G B H N J M , and Q 2 W 3 E R 5 T 6 Y 7 U I");
+    setUpToggle (keysButton, palette::liveOn, "Play from the computer keyboard: Z S X D C V G B H N J M , and Q 2 W 3 E R 5 T 6 Y 7 U I");
     keysButton.onClick = [this, &seq]
     {
         seq.keysEnabled = keysButton.getToggleState();
@@ -77,7 +75,7 @@ LivePanel::LivePanel (HostEngine& e, ComputerKeyboard& k) : engine (e), keyboard
     applyButton.setWantsKeyboardFocus (false);
     applyButton.onClick = [this] { applyQuantize(); };
 
-    setUpToggle (clickButton, liveOn, "Metronome click while playing");
+    setUpToggle (clickButton, palette::liveOn, "Metronome click while playing");
     clickButton.onClick = [this, &click]
     {
         click.enabled = clickButton.getToggleState();

@@ -1,5 +1,6 @@
 // Unit tests: fast, no plugins, no audio device.
 #include <algorithm>
+#include <set>
 
 #include "TestHelpers.h"
 #include "StepSequencer.h"
@@ -7,94 +8,49 @@
 #include "HostEngine.h"
 #include "Transport.h"
 #include "V1Session.h"
+#include "SequencerCapture.h"
 
 using namespace juce;
+using namespace capture;
 
 namespace
 {
-    struct Event
+    // Eight steps, held for half a step; steps 1, 3, 5 and 7 play, each with its own note and velocity
+    simple::Sequence testSequence()
     {
-        int64 position;
-        enum class Kind { on, off, allOff, clock, start, stop, other };
-        using enum Kind;
-        Kind kind;
-        int note, velocity, channel;
-
-        bool operator== (const Event&) const = default;
-    };
-
-    String describe (const Event& e)
-    {
-        static const char* const kinds[] = { "on", "off", "allOff", "clock", "start", "stop", "other" };
-        return String (e.position) + ":" + kinds[(size_t) e.kind] + "(" + String (e.note) + "," + String (e.velocity)
-             + ",ch" + String (e.channel) + ")";
+        simple::Sequence s;
+        s.length = 8;
+        for (int i = 0; i < s.length; ++i)
+        {
+            auto& step = s.steps[(size_t) i];
+            step.gate = i % 2 == 0;
+            step.note = 60 + i;
+            step.velocity = 100 - i * 5;
+            step.gateLength = 0.5;
+        }
+        return s;
     }
 
-    // Runs the sequencer for totalSamples in blocks of nextBlockSize() samples and
-    // returns every MIDI event it produced, with its position from the start.
-    std::vector<Event> render (StepSequencer& seq, int64 totalSamples, const std::function<int()>& nextBlockSize,
-                               double sampleRate = 48000.0, bool* producedAudio = nullptr)
+    simple::Sequence allGatesOn (simple::Sequence s)
     {
-        seq.prepareToPlay (sampleRate, 4096);
-        std::vector<Event> events;
-        AudioBuffer<float> buffer;
-
-        for (int64 position = 0; position < totalSamples;)
-        {
-            const int n = (int) jmin ((int64) nextBlockSize(), totalSamples - position);
-            buffer.setSize (2, n, false, false, true);
-            buffer.clear();
-            buffer.setSample (0, 0, 1.0f); // input the sequencer must throw away
-            MidiBuffer midi;
-
-            seq.processBlock (buffer, midi);
-
-            if (producedAudio != nullptr && buffer.getMagnitude (0, n) > 0.0f)
-                *producedAudio = true;
-
-            for (const auto meta : midi)
-            {
-                const auto m = meta.getMessage();
-                Event e { .position = position + meta.samplePosition, .kind = Event::other, .note = m.getNoteNumber(), .velocity = m.getVelocity(), .channel = m.getChannel() };
-                if (m.isNoteOn())             e.kind = Event::on;
-                else if (m.isNoteOff())       { e.kind = Event::off; e.velocity = 0; }
-                else if (m.isAllNotesOff())   { e.kind = Event::allOff; e.note = 0; e.velocity = 0; }
-                else if (m.isMidiClock())     { e.kind = Event::clock; e.note = e.velocity = e.channel = 0; }
-                else if (m.isMidiStart())     { e.kind = Event::start; e.note = e.velocity = e.channel = 0; }
-                else if (m.isMidiStop())      { e.kind = Event::stop; e.note = e.velocity = e.channel = 0; }
-                events.push_back (e);
-            }
-
-            position += n;
-        }
-
-        return events;
+        for (auto& step : s.steps)
+            step.gate = true;
+        return s;
     }
 
-    std::function<int()> blocksOf (int n) { return [n] { return n; }; }
-
-    // Steps 1, 3, 5 and 7 on, each with its own note and velocity
-    void setTestPattern (StepSequencer& seq)
+    simple::Sequence withGateLength (simple::Sequence s, double gateLength)
     {
-        for (int i = 0; i < StepSequencer::numSteps; ++i)
-        {
-            seq.steps[(size_t) i].on = (i % 2 == 0);
-            seq.steps[(size_t) i].note = 60 + i;
-            seq.steps[(size_t) i].velocity = 100 - i * 5;
-        }
+        for (auto& step : s.steps)
+            step.gateLength = gateLength;
+        return s;
+    }
+
+    void setTestPattern (StepSequencer& seq, const simple::Sequence& sequence = testSequence())
+    {
+        seq.simplePlayer().setSequence (sequence);
         seq.bpm = 120.0;
-        seq.gate = 0.5;
         seq.midiChannel = 1;
         seq.scale = 0;
-    }
-
-    std::vector<Event> only (Event::Kind kind, const std::vector<Event>& events)
-    {
-        std::vector<Event> result;
-        for (const auto& e : events)
-            if (e.kind == kind)
-                result.push_back (e);
-        return result;
     }
 
     HostEngine::Options offline (const File& dir)
@@ -183,7 +139,7 @@ private:
         beginTest ("each note ends gate x step length after it starts");
         for (const double gate : { 0.25, 0.5, 0.9 })
         {
-            StepSequencer seq; setTestPattern (seq); seq.gate = gate; seq.playing = true;
+            StepSequencer seq; setTestPattern (seq, withGateLength (testSequence(), gate)); seq.playing = true;
             const auto events = render (seq, 48000, blocksOf (256));
             const auto ons = only (Event::on, events);
             const auto offs = only (Event::off, events);
@@ -220,9 +176,8 @@ private:
     void noStuckNotes()
     {
         beginTest ("one note at a time and no stuck notes");
-        StepSequencer seq; setTestPattern (seq);
-        for (auto& step : seq.steps) step.on = true;
-        seq.gate = 1.0; seq.playing = true;
+        StepSequencer seq; setTestPattern (seq, withGateLength (allGatesOn (testSequence()), 1.0));
+        seq.playing = true;
 
         int held = 0, mostHeld = 0;
         for (const auto& e : render (seq, 200000, blocksOf (333)))
@@ -240,9 +195,8 @@ private:
     void fullGateEndsBeforeNextNote()
     {
         beginTest ("at 100% gate the note-off comes before the next note-on on the same sample");
-        StepSequencer seq; setTestPattern (seq);
-        for (auto& step : seq.steps) step.on = true;
-        seq.gate = 1.0; seq.playing = true;
+        StepSequencer seq; setTestPattern (seq, withGateLength (allGatesOn (testSequence()), 1.0));
+        seq.playing = true;
         const auto events = render (seq, 13000, blocksOf (6000));
 
         bool offThenOn = false;
@@ -255,7 +209,7 @@ private:
     void stopEndsNotes()
     {
         beginTest ("stopping ends the held note, sends all-notes-off and clears the playhead");
-        StepSequencer seq; setTestPattern (seq); seq.gate = 1.0; seq.playing = true;
+        StepSequencer seq; setTestPattern (seq, withGateLength (testSequence(), 1.0)); seq.playing = true;
         render (seq, 1000, blocksOf (500)); // stop while step 1's note is held
         expectEquals (seq.currentStep.load(), 0);
 
@@ -286,8 +240,7 @@ private:
         beginTest ("tempo sets the step length");
         for (const double bpm : { 60.0, 90.0, 174.0 })
         {
-            StepSequencer seq; setTestPattern (seq);
-            for (auto& step : seq.steps) step.on = true;
+            StepSequencer seq; setTestPattern (seq, allGatesOn (testSequence()));
             seq.bpm = bpm; seq.playing = true;
 
             const auto ons = only (Event::on, render (seq, 100000, blocksOf (512)));
@@ -335,8 +288,10 @@ private:
     void emptyStepsStillMovePlayhead()
     {
         beginTest ("with every step off, nothing plays but the playhead still moves");
-        StepSequencer seq; setTestPattern (seq);
-        for (auto& step : seq.steps) step.on = false;
+        auto rests = testSequence();
+        for (auto& step : rests.steps)
+            step.gate = false;
+        StepSequencer seq; setTestPattern (seq, rests);
         seq.playing = true;
         expect (only (Event::on, render (seq, 30000, blocksOf (512))).empty());
         expectEquals (seq.currentStep.load(), 4);
@@ -345,9 +300,10 @@ private:
     void notesStayInRange()
     {
         beginTest ("only C0 to C5 is played, whatever is stored");
-        StepSequencer seq; setTestPattern (seq);
-        seq.steps[0].note = 5;  seq.steps[2].note = 120;
-        seq.steps[4].note = 23; seq.steps[6].note = 85;
+        auto outOfRange = testSequence();
+        outOfRange.steps[0].note = 5;  outOfRange.steps[2].note = 120;
+        outOfRange.steps[4].note = 23; outOfRange.steps[6].note = 85;
+        StepSequencer seq; setTestPattern (seq, outOfRange);
         seq.playing = true;
 
         const auto ons = only (Event::on, render (seq, 48000, blocksOf (512)));
@@ -359,9 +315,8 @@ private:
 
     void whiteKeyModeSnapsSharps()
     {
-        beginTest ("white-key mode plays sharps as the white key below and leaves the stored notes alone");
-        StepSequencer seq; setTestPattern (seq);
-        for (auto& step : seq.steps) step.on = true;
+        beginTest ("white-key mode plays sharps as the white key below, and Chromatic plays them again");
+        StepSequencer seq; setTestPattern (seq, allGatesOn (testSequence()));
         seq.scale = (int) notes::Scale::whiteKeys;
         seq.playing = true;
 
@@ -370,9 +325,6 @@ private:
         const int expected[] = { 60, 60, 62, 62, 64, 65, 65, 67 }; // C3 to G3; C#3, D#3 and F#3 go down
         for (size_t i = 0; i < jmin ((size_t) 8, ons.size()); ++i)
             expectEquals (ons[i].note, expected[i]);
-
-        for (int i = 0; i < 8; ++i)
-            expectEquals (seq.steps[(size_t) i].note.load(), 60 + i, "stored note unchanged");
 
         seq.scale = (int) notes::Scale::chromatic;
         seq.playing = false;
@@ -473,8 +425,20 @@ public:
         for (int n = lowest; n <= highest; ++n)
             expect (inScale (n, Scale::whiteKeys) == ! toName (n).contains ("#"), toName (n));
 
-        beginTest ("snap clamps to the range in both scales");
-        for (auto s : { Scale::chromatic, Scale::whiteKeys })
+        beginTest ("C minor is C D Eb F G Ab Bb");
+        {
+            const std::set<String> minor { "C", "D", "D#", "F", "G", "G#", "A#" }; // E flat, A flat and B flat
+            for (int n = lowest; n <= highest; ++n)
+                expect (inScale (n, Scale::cMinor) == minor.contains (toName (n).trimCharactersAtEnd ("-0123456789")), toName (n));
+            expectEquals (countInScale (Scale::cMinor), 36, "5 octaves of 7 notes, plus the top C");
+            expectEquals (snap (64, Scale::cMinor), 63, "E plays E flat");
+            expectEquals (snap (64, Scale::cMinor, +1), 65, "turning up from E flat gives F");
+            expectEquals (snap (69, Scale::cMinor), 68, "A plays A flat");
+            expectEquals (snap (71, Scale::cMinor), 70, "B plays B flat");
+        }
+
+        beginTest ("snap clamps to the range in every scale");
+        for (auto s : { Scale::chromatic, Scale::whiteKeys, Scale::cMinor })
         {
             expectEquals (snap (0, s), lowest);
             expectEquals (snap (23, s), lowest);
@@ -491,7 +455,7 @@ public:
         expectEquals (snap (61, Scale::chromatic), 61);
 
         beginTest ("every snapped note is in range and in the scale");
-        for (auto s : { Scale::chromatic, Scale::whiteKeys })
+        for (auto s : { Scale::chromatic, Scale::whiteKeys, Scale::cMinor })
             for (int n = -5; n < 140; ++n)
                 for (const int direction : { -1, 0, 1 })
                 {
@@ -500,19 +464,20 @@ public:
                             "snap (" + String (n) + ", " + scaleName (s) + ", " + String (direction) + ") = " + String (r));
                 }
 
-        beginTest ("turning a white-key knob up visits every white key and never sticks");
+        beginTest ("turning a knob up in a scale visits every note in it and never sticks");
+        for (auto s : { Scale::whiteKeys, Scale::cMinor })
         {
             int n = lowest, visited = 1;
             while (n < highest)
             {
-                const int next = snap (n + 1, Scale::whiteKeys, +1);
-                expect (next > n, "stuck at " + toName (n));
+                const int next = snap (n + 1, s, +1);
+                expect (next > n, scaleName (s) + ": stuck at " + toName (n));
                 if (next <= n)
                     break;
                 n = next;
                 ++visited;
             }
-            expectEquals (visited, 36);
+            expectEquals (visited, 36, scaleName (s));
         }
     }
 };
@@ -631,20 +596,16 @@ public:
             expectEquals (engine.meter.peakEver.load(), 0.0f);
         }
 
-        beginTest ("the session keeps tempo, gate, channel, scale and the entered notes, sharps included");
+        beginTest ("the session keeps tempo, channel, scale and every step value, sharps included");
         {
             const auto dir = testutil::freshDir ("engine-session");
             {
                 HostEngine engine (offline (dir));
                 auto& seq = engine.sequencer();
-                seq.bpm = 133.0; seq.gate = 0.3; seq.midiChannel = 7;
-                seq.scale = (int) notes::Scale::whiteKeys;
-                for (int i = 0; i < 8; ++i)
-                {
-                    seq.steps[(size_t) i].on = (i == 1 || i == 6);
-                    seq.steps[(size_t) i].note = 40 + i * 3; // includes sharps
-                    seq.steps[(size_t) i].velocity = 10 + i * 9;
-                }
+                seq.bpm = 133.0; seq.midiChannel = 7;
+                seq.scale = (int) notes::Scale::cMinor;
+                engine.simpleSequence() = savedSequence();
+                engine.simpleSequenceChanged();
                 engine.saveSession();
             }
             {
@@ -652,15 +613,9 @@ public:
                 engine.restoreSession();
                 const auto& seq = engine.sequencer();
                 expectEquals (seq.bpm.load(), 133.0);
-                expectWithinAbsoluteError (seq.gate.load(), 0.3, 1e-9);
                 expectEquals (seq.midiChannel.load(), 7);
-                expectEquals (seq.scale.load(), (int) notes::Scale::whiteKeys);
-                for (int i = 0; i < 8; ++i)
-                {
-                    expect (seq.steps[(size_t) i].on.load() == (i == 1 || i == 6), "step " + String (i + 1) + " on/off");
-                    expectEquals (seq.steps[(size_t) i].note.load(), 40 + i * 3);
-                    expectEquals (seq.steps[(size_t) i].velocity.load(), 10 + i * 9);
-                }
+                expectEquals (seq.scale.load(), (int) notes::Scale::cMinor);
+                expect (engine.simpleSequence() == savedSequence(), "every step, the length, direction and step length");
             }
         }
 
@@ -672,19 +627,19 @@ public:
                 "<Step on='1' note='127' velocity='100'/><Step on='1' note='61' velocity='100'/></Steps></MiniHostSession>");
             HostEngine engine (offline (dir));
             engine.restoreSession();
-            const auto& seq = engine.sequencer();
-            expectEquals (seq.scale.load(), 0, "old sessions are chromatic");
-            expectEquals (seq.steps[0].note.load(), 24);
-            expectEquals (seq.steps[1].note.load(), 84);
-            expectEquals (seq.steps[2].note.load(), 61);
+            expectEquals (engine.sequencer().scale.load(), 0, "old sessions are chromatic");
+            const auto& steps = engine.simpleSequence().steps;
+            expectEquals (steps[0].note, 24);
+            expectEquals (steps[1].note, 84);
+            expectEquals (steps[2].note, 61);
         }
 
         beginTest ("a session saved by MiniHost 1.0.0 opens with its tempo, gate, channel, scale and steps, and plays them");
         {
             HostEngine engine (offline (copyV1SessionWithoutPlugins ("engine-v1-session")));
             engine.restoreSession();
+            expectV1Sequencer (engine);
             auto& seq = engine.sequencer();
-            expectV1Sequencer (seq);
 
             // One pass: a note for each step that's on, with its velocity, on the session's channel
             seq.playing = true;
@@ -752,7 +707,8 @@ public:
                         expectEquals (upgradedFile->getStringAttribute (attribute), newFile->getAttributeValue (i), "saved " + attribute);
                 for (auto* element : newFile->getChildIterator())
                 {
-                    if (v1File->getChildByName (element->getTagName()) != nullptr)
+                    // The 1.0.0 <Steps> are saved as <SimpleSequence>, which expectV1Sequencer() checks
+                    if (v1File->getChildByName (element->getTagName()) != nullptr || element->hasTagName ("SimpleSequence"))
                         continue;
                     const auto* saved = upgradedFile->getChildByName (element->getTagName());
                     expect (saved != nullptr && saved->isEquivalentTo (element, false), "saved <" + element->getTagName() + ">");
@@ -781,7 +737,7 @@ public:
 
             HostEngine reopened (offline (dir));
             reopened.restoreSession();
-            expectV1Sequencer (reopened.sequencer());
+            expectV1Sequencer (reopened);
             reopened.saveSession();
             expectEquals (file.loadFileAsString(), upgraded, "the same after opening and saving it again");
         }
@@ -844,6 +800,27 @@ public:
 private:
     // Tests/fixtures/session-v1.0.0.xml in a new data folder, without its plugins, which the
     // integration tests cover
+    // Every field away from a new sequence's: sharps, rests, skips, slides, gate lengths, an odd length.
+    // The notes stay within C0 to C5, and the gate lengths are exact in binary, so they read back the same.
+    static simple::Sequence savedSequence()
+    {
+        simple::Sequence s;
+        s.length = 11;
+        s.direction = simple::Direction::pingPong;
+        s.resolution = simple::Resolution::eighth;
+        for (int i = 0; i < simple::maxSteps; ++i)
+        {
+            auto& step = s.steps[(size_t) i];
+            step.note = 40 + i * 2;
+            step.velocity = 10 + i * 7;
+            step.gateLength = (i + 1) / 16.0;
+            step.gate = i % 3 != 0;
+            step.active = i != 4;
+            step.slide = i % 5 == 2;
+        }
+        return s;
+    }
+
     File copyV1SessionWithoutPlugins (const String& folderName)
     {
         const auto dir = testutil::freshDir (folderName);
@@ -857,20 +834,28 @@ private:
         return dir;
     }
 
-    void expectV1Sequencer (const StepSequencer& seq)
+    // A 1.0.0 session opens as eight steps, each held for the old global gate, with no slides or skips
+    void expectV1Sequencer (HostEngine& engine)
     {
+        const auto& seq = engine.sequencer();
+        const auto& simple = engine.simpleSequence();
         expectEquals (seq.bpm.load(), v1session::bpm, "tempo");
-        expectWithinAbsoluteError (seq.gate.load(), v1session::gate, 1e-9, "gate");
         expectEquals (seq.midiChannel.load(), v1session::midiChannel, "channel");
         expectEquals (seq.scale.load(), (int) v1session::scale, "scale");
+        expectEquals (simple.length, 8, "length");
+        expect (simple.direction == simple::Direction::forward, "direction");
+        expect (simple.resolution == simple::Resolution::sixteenth, "step length");
         for (size_t i = 0; i < v1session::steps.size(); ++i)
         {
             const auto& want = v1session::steps[i];
+            const auto& got = simple.steps[i];
             const auto step = "step " + String ((int) i + 1) + " ";
-            expect (seq.steps[i].on.load() == want.on, step + "on/off");
-            expectEquals (seq.steps[i].note.load(), want.note, step + "note");
-            expectEquals (seq.steps[i].velocity.load(), want.velocity, step + "velocity");
-            expectEquals (seq.playedNote ((int) i), want.played, step + "played note");
+            expect (got.gate == want.on, step + "gate");
+            expectEquals (got.note, want.note, step + "note");
+            expectEquals (got.velocity, want.velocity, step + "velocity");
+            expectWithinAbsoluteError (got.gateLength, v1session::gate, 1e-9, step + "gate length");
+            expect (got.active && ! got.slide, step + "active, no slide");
+            expectEquals (simple.playedNote ((int) i, v1session::scale), want.played, step + "played note");
         }
     }
 };

@@ -100,6 +100,7 @@ public:
         playEveryPlugin();
         containNaN();
         playSynthAndEffects();
+        playSimpleSequence();
         playPatterns();
         recordLive();
         pasteAndProgramChange();
@@ -409,7 +410,12 @@ private:
             expect (! engine.isSlotEmpty (i), "slot " + String (i) + " loaded");
 
         auto& seq = engine.sequencer();
-        for (auto& step : seq.steps) { step.on = true; step.velocity = 110; }
+        for (auto& step : engine.simpleSequence().steps)
+        {
+            step.gate = true;
+            step.velocity = 110;
+        }
+        engine.simpleSequenceChanged();
         const auto notesBefore = seq.notesSent.load();
         seq.playing = true;
         const float peak = renderSeconds (engine, 3.0);
@@ -434,6 +440,48 @@ private:
         renderSeconds (engine, 0.1);
         expectEquals (renderSeconds (engine, 0.5), 0.0f, "silent without a synth");
         expect (! engine.isChainConnected());
+    }
+
+    void playSimpleSequence()
+    {
+        beginTest ("the Simple sequencer plays a real synth: 16 steps in Ping-pong, with a rest, a skip, slides and a tie");
+        HostEngine engine (offline (scanDir));
+        const auto synth = testutil::pickPlugin (engine.knownPlugins, true, testutil::preferredSynths());
+        expect (synth.has_value());
+        if (! synth)
+            return;
+
+        engine.loadPlugin (0, *synth);
+        expect (waitForLoads (engine));
+
+        auto& sequence = engine.simpleSequence();
+        sequence = {};
+        sequence.direction = simple::Direction::pingPong;
+        for (int i = 0; i < simple::maxSteps; ++i)
+        {
+            auto& step = sequence.steps[(size_t) i];
+            step.note = 48 + i;
+            step.velocity = 110;
+        }
+        sequence.steps[4].gate = false;    // a rest
+        sequence.steps[9].active = false;  // skipped
+        sequence.steps[2].slide = true;    // into step 4's note
+        sequence.steps[6].slide = true;    // into step 8, the same note, so it's held
+        sequence.steps[7].note = sequence.steps[6].note;
+        engine.simpleSequenceChanged();
+
+        auto& seq = engine.sequencer();
+        seq.mode = (int) StepSequencer::Mode::simple;
+        seq.bpm = 120.0;
+        const auto notesBefore = seq.notesSent.load();
+        seq.playing = true;
+        const float peak = renderSeconds (engine, 4.0); // 32 steps: 15 forward, 13 back, then steps 1 to 4
+        const int notes = (int) (seq.notesSent.load() - notesBefore);
+
+        logMessage ("    " + String (notes) + " notes, peak " + String (Decibels::gainToDecibels (peak), 1) + " dB");
+        expect (peak > 0.001f, "audible");
+        expectEquals (notes, 13 + 12 + 4, "forward: 15 steps less the rest and the tie; back: 13 less the rest; then 4");
+        expectEquals ((int) engine.meter.nonFiniteSamples.load(), 0);
     }
 
     void playPatterns()

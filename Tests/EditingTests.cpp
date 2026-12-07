@@ -454,9 +454,7 @@ public:
         beginTest ("a decimal tempo times the steps exactly");
         {
             StepSequencer seq;
-            seq.prepareToPlay (48000.0, 512);
-            for (int i = 0; i < StepSequencer::numSteps; ++i)
-                seq.steps[(size_t) i].on = true;
+            seq.prepareToPlay (48000.0, 512); // a new sequence plays every step
             seq.bpm = 92.5;
             seq.playing = true;
 

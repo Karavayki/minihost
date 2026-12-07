@@ -4,20 +4,13 @@
 
 #include <utility>
 #include "Log.h"
+#include "Palette.h"
 
 using namespace juce;
 using namespace pattern;
 
 namespace
 {
-    const Colour trigColour      { 0xffe0893a }; // a step with a trig
-    const Colour emptyColour     { 0xff3a3f47 };
-    const Colour outsideColour   { 0xff2b2f36 }; // past the pattern's length
-    const Colour playheadColour  { 0xff6fd3ff };
-    const Colour attention       { 0xffffc857 };
-    const Colour playingColour   { 0xff3aa35c };
-    const Colour hasDataColour   { 0xff55606e };
-
     String describeProgramChangeChannel (int channel)
     {
         if (channel == StepSequencer::programChangeOff)
@@ -38,9 +31,9 @@ public:
     void paintButton (Graphics& g, bool over, bool down) override
     {
         auto r = getLocalBounds().toFloat().reduced (2.0f);
-        auto fill = hasTrig ? trigColour : emptyColour;
+        auto fill = hasTrig ? palette::stepOn : palette::stepOff;
         if (outside)
-            fill = outsideColour;
+            fill = palette::outside;
         if (over && ! outside) fill = fill.brighter (0.1f);
         if (down) fill = fill.darker (0.1f);
         g.setColour (fill);
@@ -60,13 +53,13 @@ public:
 
         if (playingNow)
         {
-            g.setColour (playheadColour);
+            g.setColour (palette::playhead);
             g.fillRect (getLocalBounds().toFloat().reduced (6.0f, 0.0f).removeFromTop (3.0f));
         }
 
         auto textColour = outside ? Colours::white.withAlpha (0.3f) : Colours::white;
         if (marked)
-            textColour = attention;
+            textColour = palette::attention;
         g.setColour (textColour);
         g.setFont (FontOptions (12.0f));
         g.drawText (getButtonText(), getLocalBounds().reduced (2, 6), Justification::centred);
@@ -159,7 +152,7 @@ void PatternView::setUpPatternBar()
 
     // While Build is on, each pattern clicked joins the chain
     chainBuild.setClickingTogglesState (true);
-    chainBuild.setColour (TextButton::buttonOnColourId, attention.darker (0.4f));
+    chainBuild.setColour (TextButton::buttonOnColourId, palette::attention.darker (0.4f));
     chainBuild.setTooltip ("Build a new chain: while this is on, each pattern you click is added to its end");
     chainBuild.onClick = [this]
     {
@@ -241,7 +234,7 @@ void PatternView::setUpPatternSettings()
     fillButton.setTooltip ("Fill mode while held");
     fillButton.onStateChange = [this] { updateFill(); };
     fillLatch.setClickingTogglesState (true);
-    fillLatch.setColour (TextButton::buttonOnColourId, attention.darker (0.4f));
+    fillLatch.setColour (TextButton::buttonOnColourId, palette::attention.darker (0.4f));
     fillLatch.setTooltip ("Keep Fill mode on");
     fillLatch.onClick = [this] { updateFill(); };
     addAndMakeVisible (fillButton);
@@ -681,16 +674,16 @@ void PatternView::refreshPatternButtons()
         const bool isPlayingThis = isPlaying && index == playingIndex;
         const bool queued = isPlaying && index == requested && requested != playingIndex;
 
-        auto colour = project.patterns[(size_t) index].isEmpty() ? emptyColour : hasDataColour;
+        auto colour = project.patterns[(size_t) index].isEmpty() ? palette::stepOff : palette::hasData;
         auto tooltip = patternName (index);
         if (isPlayingThis)
         {
-            colour = playingColour;
+            colour = palette::playing;
             tooltip << ", playing";
         }
         else if (queued)
         {
-            colour = attention.darker (0.3f);
+            colour = palette::attention.darker (0.3f);
             tooltip << ", starts when the current pattern ends";
         }
 
@@ -761,7 +754,7 @@ void PatternView::refreshSteps()
         b->setButtonText (t.on ? notes::toName (played) : String (step + 1));
         String tooltip;
         if (b->marked)
-            tooltip = notes::toName (t.note) + " isn't in C major / A minor, so this step plays " + notes::toName (played);
+            tooltip = notes::describeSnap (t.note, played, noteScale);
         else if (t.on && t.condition.type != Condition::none)
             tooltip = "Condition: " + describe (t.condition);
         b->setTooltip (tooltip);
@@ -773,7 +766,7 @@ void PatternView::refreshSteps()
     {
         pageButtons[i]->setEnabled (i * stepsPerPage < p.length);
         pageButtons[i]->setColour (TextButton::textColourOffId,
-                                   shownPlayStep >= 0 && shownPlayStep / stepsPerPage == i ? playheadColour : Colours::white);
+                                   shownPlayStep >= 0 && shownPlayStep / stepsPerPage == i ? palette::playhead : Colours::white);
     }
 }
 
@@ -792,8 +785,8 @@ void PatternView::refreshInspector()
 
     const int played = notes::snap (t.note, noteScale, 0, notes::patternRange);
     noteSlider.setValue (played, dontSendNotification);
-    noteSlider.setColour (Slider::textBoxTextColourId, played != t.note ? attention : Colours::white);
-    noteSlider.setTooltip (played != t.note ? notes::toName (t.note) + " isn't in C major / A minor, so it plays " + notes::toName (played) : String());
+    noteSlider.setColour (Slider::textBoxTextColourId, played != t.note ? palette::attention : Colours::white);
+    noteSlider.setTooltip (played != t.note ? notes::describeSnap (t.note, played, noteScale) : String());
 
     velocitySlider.setValue (t.velocity, dontSendNotification);
     nudgeSlider.setValue (t.nudge, dontSendNotification);
@@ -836,11 +829,7 @@ String PatternView::getScaleNotice() const
         if (const auto& t = p.trigs[(size_t) step]; t.on && notes::snap (t.note, noteScale, 0, notes::patternRange) != t.note)
             changedSteps.add (String (step + 1));
 
-    if (changedSteps.isEmpty())
-        return {};
-
-    return (changedSteps.size() == 1 ? "Step " : "Steps ") + changedSteps.joinIntoString (", ")
-         + " play the white key below their sharp. Chromatic brings the sharps back.";
+    return notes::describeSnappedSteps (changedSteps, noteScale);
 }
 
 void PatternView::timerCallback()

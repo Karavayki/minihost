@@ -70,9 +70,12 @@ set(MINIHOST_CORE_SOURCES
     Source/HostEngine.cpp
     Source/MainComponent.cpp
     Source/PluginListView.cpp
+    Source/SimpleSequence.cpp
+    Source/SimplePlayer.cpp
     Source/Pattern.cpp
     Source/PatternPlayer.cpp
     Source/PatternView.cpp
+    Source/SimpleView.cpp
     Source/ComputerKeyboard.cpp
     Source/LivePanel.cpp
     Source/PatternEditor.cpp)
@@ -144,6 +147,7 @@ if(MINIHOST_BUILD_TESTS)
     set(MINIHOST_TEST_SOURCES
         Tests/TestMain.cpp
         Tests/UnitTests.cpp
+        Tests/SimpleTests.cpp
         Tests/PatternTests.cpp
         Tests/LiveTests.cpp
         Tests/EditingTests.cpp

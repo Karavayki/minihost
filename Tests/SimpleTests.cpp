@@ -1,0 +1,491 @@
+// Unit tests for the Simple sequencer: the step order in each direction, the sequence's
+// session format, and how SimplePlayer plays rests, skips, gate lengths, slides, step
+// lengths and jumps, to the sample.
+#include "TestHelpers.h"
+#include "HostEngine.h"
+#include "SequencerCapture.h"
+#include "SimpleSequence.h"
+#include "StepSequencer.h"
+#include <algorithm>
+#include <map>
+#include <set>
+
+using namespace juce;
+using namespace capture;
+
+namespace
+{
+    constexpr int sixteenth = 6000; // samples in a sixteenth note at 120 BPM and 48 kHz
+
+    // `length` steps, every gate on, playing 60, 61, 62 and so on, each held for half a step
+    simple::Sequence steps (int length)
+    {
+        simple::Sequence s;
+        s.length = length;
+        for (int i = 0; i < simple::maxSteps; ++i)
+            s.steps[(size_t) i].note = 60 + i;
+        return s;
+    }
+
+    // The next `count` steps from the start, with Random given numbers from `random`
+    std::vector<int> order (const simple::Sequence& s, int count, const std::function<float()>& random = [] { return 0.0f; })
+    {
+        std::vector<int> result;
+        simple::Playhead playhead;
+        for (int i = 0; i < count; ++i)
+        {
+            playhead = simple::next (s, playhead, random());
+            result.push_back (playhead.step);
+        }
+        return result;
+    }
+
+    String toString (const std::vector<int>& values)
+    {
+        StringArray text;
+        for (const int v : values)
+            text.add (String (v + 1)); // step numbers as the screen shows them; 0 means none
+        return text.joinIntoString (" ");
+    }
+
+    void play (StepSequencer& seq, const simple::Sequence& s)
+    {
+        seq.simplePlayer().setSequence (s);
+        seq.bpm = 120.0;
+        seq.midiChannel = 1;
+        seq.scale = (int) notes::Scale::chromatic;
+        seq.playing = true;
+    }
+
+    Event on (int64 at, int note, int velocity = 100)  { return { .position = at, .kind = Event::on, .note = note, .velocity = velocity, .channel = 1 }; }
+    Event off (int64 at, int note)                     { return { .position = at, .kind = Event::off, .note = note, .velocity = 0, .channel = 1 }; }
+
+    // The note-ons and note-offs, in order, as text that shows where two lists part
+    String notesIn (const std::vector<Event>& events)
+    {
+        StringArray text;
+        for (const auto& e : events)
+            if (e.kind == Event::on || e.kind == Event::off)
+                text.add (describe (e));
+        return text.joinIntoString (" ");
+    }
+}
+
+//==============================================================================
+class SimpleStepOrderTests final : public UnitTest
+{
+public:
+    SimpleStepOrderTests() : UnitTest ("Simple sequencer step order", "unit") {}
+
+    void runTest() override
+    {
+        using enum simple::Direction;
+
+        beginTest ("each direction's order over several passes, with odd and even lengths");
+        expectOrder (steps (5), forward,   "1 2 3 4 5 1 2 3 4 5 1 2");
+        expectOrder (steps (5), reverse,   "5 4 3 2 1 5 4 3 2 1 5 4");
+        expectOrder (steps (5), pingPong,  "1 2 3 4 5 4 3 2 1 2 3 4 5 4");
+        expectOrder (steps (2), pingPong,  "1 2 1 2 1");
+        expectOrder (steps (1), pingPong,  "1 1 1");
+        expectOrder (steps (16), alternate, "1 9 2 10 3 11 4 12 5 13 6 14 7 15 8 16 1 9");
+        expectOrder (steps (5), alternate, "1 4 2 5 3 1 4 2 5 3"); // the first half has the middle step
+
+        beginTest ("inactive steps are left out in every direction");
+        auto skips = steps (6);
+        skips.steps[1].active = false;
+        skips.steps[4].active = false;
+        expectOrder (skips, forward,   "1 3 4 6 1 3");
+        expectOrder (skips, reverse,   "6 4 3 1 6 4");
+        expectOrder (skips, pingPong,  "1 3 4 6 4 3 1 3");
+        expectOrder (skips, alternate, "1 4 3 6 1 4");
+
+        beginTest ("Ping-pong turns at the last active step at each end, and plays it once");
+        auto ends = steps (5);
+        ends.steps[0].active = false;
+        ends.steps[4].active = false;
+        expectOrder (ends, pingPong, "2 3 4 3 2 3 4");
+
+        beginTest ("one active step plays every time; none plays nothing");
+        auto single = steps (4);
+        for (auto& step : single.steps)
+            step.active = false;
+        single.steps[2].active = true;
+        for (int d = 0; d < simple::numDirections; ++d)
+            expectOrder (single, static_cast<simple::Direction> (d), "3 3 3");
+        single.steps[2].active = false;
+        for (int d = 0; d < simple::numDirections; ++d)
+            expectOrder (single, static_cast<simple::Direction> (d), "0 0 0");
+
+        beginTest ("a playhead past a shortened length starts again from step 1");
+        auto shortened = steps (4);
+        expectEquals (simple::next (shortened, { .step = 10 }, 0.0f).step, 0, "Forward");
+        shortened.direction = pingPong;
+        expect (simple::next (shortened, { .step = 10, .backwards = true }, 0.0f) == simple::Playhead { .step = 0 }, "Ping-pong");
+
+        beginTest ("Random plays every active step within the length, and nothing else");
+        auto randomOrder = steps (8);
+        randomOrder.direction = random;
+        randomOrder.steps[3].active = false;
+        Random numbers (42);
+        const auto played = order (randomOrder, 400, [&numbers] { return numbers.nextFloat(); });
+        const std::set<int> seen (played.begin(), played.end());
+        expect (seen == std::set<int> { 0, 1, 2, 4, 5, 6, 7 }, "steps played: " + toString ({ seen.begin(), seen.end() }));
+        for (const float edge : { 0.0f, 0.99999f })
+        {
+            const int step = simple::next (randomOrder, {}, edge).step;
+            expect (isPositiveAndBelow (step, 8) && step != 3, "random " + String (edge) + " gives step " + String (step + 1));
+        }
+
+        beginTest ("step lengths in beats");
+        expectEquals (simple::stepsPerBeat (simple::Resolution::quarter), 1);
+        expectEquals (simple::stepsPerBeat (simple::Resolution::eighth), 2);
+        expectEquals (simple::stepsPerBeat (simple::Resolution::sixteenth), 4);
+
+        beginTest ("Reset turns every gate on, makes every step active and removes the slides, and keeps the rest");
+        auto edited = steps (16);
+        for (auto& step : edited.steps)
+        {
+            step.gate = false;
+            step.active = false;
+            step.slide = true;
+            step.velocity = 7;
+            step.gateLength = 0.2;
+        }
+        auto expected = edited;
+        for (auto& step : expected.steps)
+        {
+            step.gate = true;
+            step.active = true;
+            step.slide = false;
+        }
+        edited.reset();
+        expect (edited == expected);
+
+        sessions();
+    }
+
+private:
+    void expectOrder (simple::Sequence s, simple::Direction d, const String& expected)
+    {
+        s.direction = d;
+        expectEquals (toString (order (s, StringArray::fromTokens (expected, false).size())), expected,
+                      simple::directionName (d) + ", length " + String (s.length));
+    }
+
+    void sessions()
+    {
+        beginTest ("a sequence reads back from a session as it was saved");
+        auto saved = steps (13);
+        saved.direction = simple::Direction::alternate;
+        saved.resolution = simple::Resolution::quarter;
+        saved.steps[2] = { .note = 49, .velocity = 3, .gateLength = 0.75, .gate = false, .active = false, .slide = true };
+        XmlElement session ("MiniHostSession");
+        session.addChildElement (saved.toXml().release());
+        expect (simple::readSession (session) == saved);
+
+        beginTest ("values out of range in a session are brought into range");
+        const auto damaged = parseXML ("<MiniHostSession><SimpleSequence length='40' direction='sideways' resolution='1/3'>"
+                                       "<Step note='0' velocity='0' gateLength='3'/><Step note='127' velocity='500' gateLength='0'/>"
+                                       "</SimpleSequence></MiniHostSession>");
+        const auto repaired = simple::readSession (*damaged);
+        expect (repaired.has_value(), "read");
+        if (repaired)
+        {
+            expectEquals (repaired->length, simple::maxSteps);
+            expect (repaired->direction == simple::Direction::forward, "unknown direction: Forward");
+            expect (repaired->resolution == simple::Resolution::sixteenth, "unknown step length: 1/16");
+            expect (repaired->steps[0] == simple::Step { .note = 24, .velocity = 1, .gateLength = simple::longestGate }, "step 1");
+            expect (repaired->steps[1] == simple::Step { .note = 84, .velocity = 127, .gateLength = simple::shortestGate }, "step 2");
+        }
+
+        beginTest ("an older session's eight steps open with its one gate length, and its off steps as rests");
+        const auto older = parseXML ("<MiniHostSession gate='0.3'><Steps><Step on='1' note='61' velocity='45'/>"
+                                     "<Step on='0' note='50' velocity='80'/></Steps></MiniHostSession>");
+        const auto upgraded = simple::readSession (*older);
+        expect (upgraded.has_value(), "read");
+        if (upgraded)
+        {
+            expectEquals (upgraded->length, simple::stepsPerRow);
+            expect (upgraded->steps[0] == simple::Step { .note = 61, .velocity = 45, .gateLength = 0.3 }, "step 1");
+            expect (upgraded->steps[1] == simple::Step { .note = 50, .velocity = 80, .gateLength = 0.3, .gate = false }, "step 2, a rest");
+            expect (std::ranges::all_of (upgraded->steps, [] (const simple::Step& s) { return s.active && ! s.slide; }),
+                    "no skips or slides");
+        }
+
+        beginTest ("a session without the Simple sequencer gives nothing");
+        expect (! simple::readSession (XmlElement ("MiniHostSession")).has_value());
+    }
+};
+
+//==============================================================================
+class SimplePlayerTests final : public UnitTest
+{
+public:
+    SimplePlayerTests() : UnitTest ("Simple sequencer playback", "unit") {}
+
+    // At 120 BPM and 48 kHz a sixteenth-note step is 6000 samples
+    void runTest() override
+    {
+        restsKeepTheirTime();
+        skippedStepsTakeNoTime();
+        gateLengthPerStep();
+        slides();
+        stepLengths();
+        jumps();
+        noStuckNotes();
+        clockAndPlayheadIgnoreTheStepOrder();
+    }
+
+private:
+    void expectNotes (const simple::Sequence& s, int64 samples, const std::vector<Event>& expected, const String& what)
+    {
+        StepSequencer seq;
+        play (seq, s);
+        expectEquals (notesIn (render (seq, samples, blocksOf (512))), notesIn (expected), what);
+    }
+
+    void restsKeepTheirTime()
+    {
+        beginTest ("a rest keeps its time and plays nothing");
+        auto s = steps (4);
+        s.steps[1].gate = false;
+        expectNotes (s, 4 * sixteenth,
+                     { on (0, 60), off (3000, 60), on (12000, 62), off (15000, 62), on (18000, 63), off (21000, 63) }, "step 2 rests");
+    }
+
+    void skippedStepsTakeNoTime()
+    {
+        beginTest ("a skipped step is left out, and the next one plays in its place");
+        auto s = steps (4);
+        s.steps[1].active = false;
+        expectNotes (s, 4 * sixteenth,
+                     { on (0, 60), off (3000, 60), on (6000, 62), off (9000, 62), on (12000, 63), off (15000, 63),
+                       on (18000, 60), off (21000, 60) }, "step 2 skipped");
+    }
+
+    void gateLengthPerStep()
+    {
+        beginTest ("each step's gate length ends its note on the exact sample, at any buffer size");
+        auto s = steps (4);
+        const double lengths[] = { simple::shortestGate, 0.25, 0.5, simple::longestGate };
+        for (size_t i = 0; i < std::size (lengths); ++i)
+            s.steps[i].gateLength = lengths[i];
+
+        const std::vector expected { on (0, 60), off (300, 60), on (6000, 61), off (7500, 61), on (12000, 62), off (15000, 62),
+                                     on (18000, 63), off (24000, 63), on (24000, 60) }; // at 100%, the off comes first
+        for (const int block : { 1, 64, 333, 4096 })
+        {
+            StepSequencer seq;
+            play (seq, s);
+            expectEquals (notesIn (render (seq, 4 * sixteenth + 1, blocksOf (block))), notesIn (expected), "blocks of " + String (block));
+        }
+    }
+
+    void slides()
+    {
+        beginTest ("a slide holds its note until just after the next one starts");
+        auto s = steps (3);
+        s.steps[0].slide = true;
+        expectNotes (s, 3 * sixteenth,
+                     { on (0, 60), on (6000, 61), off (6000, 60), off (9000, 61), on (12000, 62), off (15000, 62) }, "one slide");
+
+        beginTest ("slides chain from note to note");
+        s.steps[1].slide = true;
+        expectNotes (s, 3 * sixteenth,
+                     { on (0, 60), on (6000, 61), off (6000, 60), on (12000, 62), off (12000, 61), off (15000, 62) }, "two slides");
+
+        beginTest ("a slide onto the same note holds it instead of playing it again");
+        s = steps (3);
+        s.steps[0].slide = true;
+        s.steps[1].note = 60;
+        expectNotes (s, 3 * sixteenth, { on (0, 60), off (9000, 60), on (12000, 62), off (15000, 62) }, "tied");
+
+        beginTest ("a slide into a rest ends at the rest; into a skipped step, it slides to the step played");
+        s = steps (3);
+        s.steps[0].slide = true;
+        s.steps[1].gate = false;
+        expectNotes (s, 3 * sixteenth, { on (0, 60), off (6000, 60), on (12000, 62), off (15000, 62) }, "into a rest");
+        s.steps[1].gate = true;
+        s.steps[1].active = false;
+        expectNotes (s, 2 * sixteenth, { on (0, 60), on (6000, 62), off (6000, 60), off (9000, 62) }, "over a skipped step");
+    }
+
+    void stepLengths()
+    {
+        beginTest ("a step is a quarter, an eighth or a sixteenth note long");
+        for (const auto [resolution, length] : { std::pair { simple::Resolution::quarter, 24000 },
+                                                 std::pair { simple::Resolution::eighth, 12000 },
+                                                 std::pair { simple::Resolution::sixteenth, 6000 } })
+        {
+            auto s = steps (2);
+            s.resolution = resolution;
+            expectNotes (s, 2 * length,
+                         { on (0, 60), off (length / 2, 60), on (length, 61), off (length + length / 2, 61) },
+                         simple::resolutionName (resolution));
+        }
+    }
+
+    void jumps()
+    {
+        beginTest ("a jump while playing happens at the next step, which keeps the timing");
+        {
+            StepSequencer seq;
+            play (seq, steps (8));
+            int blocks = 0;
+            const auto events = render (seq, 3 * sixteenth, [&]
+            {
+                if (++blocks == 2)
+                    seq.simplePlayer().jumpTo = 5; // during step 1
+                return 1000;
+            });
+            expectEquals (notesIn (events), notesIn ({ on (0, 60), off (3000, 60), on (6000, 65), off (9000, 65),
+                                                       on (12000, 66), off (15000, 66) }));
+        }
+
+        beginTest ("a jump past the length is ignored");
+        {
+            StepSequencer seq;
+            play (seq, steps (4));
+            seq.simplePlayer().jumpTo = 6;
+            const auto ons = only (Event::on, render (seq, 2 * sixteenth, blocksOf (512)));
+            expect (ons.size() == 2 && ons[0].note == 60 && ons[1].note == 61, notesIn (ons));
+        }
+
+        beginTest ("a step chosen while stopped is where Play starts");
+        {
+            StepSequencer seq;
+            seq.simplePlayer().setSequence (steps (8));
+            seq.bpm = 120.0;
+            seq.simplePlayer().jumpTo = 3;
+            seq.playing = true;
+            const auto ons = only (Event::on, render (seq, 2 * sixteenth, blocksOf (512)));
+            expect (ons.size() == 2 && ons[0] == on (0, 63) && ons[1].note == 64, notesIn (ons));
+        }
+    }
+
+    void noStuckNotes()
+    {
+        beginTest ("no stuck notes across slides, ties, jumps, edits, scale changes and Stop");
+        StepSequencer seq;
+        auto s = steps (16);
+        s.direction = simple::Direction::random;
+        for (int i = 0; i < simple::maxSteps; ++i)
+        {
+            s.steps[(size_t) i].slide = i % 2 == 1;
+            s.steps[(size_t) i].note = 60 + i % 3; // repeated notes, so some slides tie
+        }
+        play (seq, s);
+        seq.simplePlayer().setRandomSeed (7);
+
+        Random choices (11);
+        int blocks = 0;
+        auto events = render (seq, 48000 * 60, [&] // a minute: 480 steps
+        {
+            if (++blocks % 5 == 0)
+            {
+                switch (choices.nextInt (4))
+                {
+                    case 0: s.direction = static_cast<simple::Direction> (choices.nextInt (simple::numDirections)); break;
+                    case 1: s.length = 1 + choices.nextInt (simple::maxSteps); break;
+                    case 2: s.steps[(size_t) choices.nextInt (simple::maxSteps)].slide ^= true; break;
+                    default: seq.simplePlayer().jumpTo = choices.nextInt (simple::maxSteps); break;
+                }
+                seq.simplePlayer().setSequence (s);
+            }
+            if (blocks % 37 == 0)
+                seq.scale = choices.nextInt (notes::numScales);
+            return 333;
+        });
+
+        seq.playing = false;
+        const auto afterStop = render (seq, 512, blocksOf (512));
+        events.insert (events.end(), afterStop.begin(), afterStop.end());
+
+        std::map<int, int> held;
+        int mostHeld = 0, notesPlayed = 0;
+        for (const auto& e : events)
+        {
+            if (e.kind == Event::on)
+            {
+                ++notesPlayed;
+                expectEquals (++held[e.note], 1, "a note started twice at " + describe (e));
+            }
+            else if (e.kind == Event::off)
+            {
+                expectEquals (--held[e.note], 0, "a note-off without a note-on at " + describe (e));
+            }
+            int total = 0;
+            for (const auto& [note, count] : held)
+                total += count;
+            mostHeld = jmax (mostHeld, total);
+        }
+        expect (notesPlayed > 240, String (notesPlayed) + " notes played in 480 steps, some of them tied");
+        expect (mostHeld <= 2, "at most two notes at once, while a slide overlaps: " + String (mostHeld));
+        expect (std::ranges::all_of (held, [] (const auto& entry) { return entry.second == 0; }), "nothing held after Stop");
+    }
+
+    void clockAndPlayheadIgnoreTheStepOrder()
+    {
+        beginTest ("MIDI clock and Start don't change with the direction, step length or jumps");
+        const auto clockFor = [] (simple::Direction direction, simple::Resolution resolution, bool jumping)
+        {
+            StepSequencer seq;
+            auto s = steps (5);
+            s.direction = direction;
+            s.resolution = resolution;
+            play (seq, s);
+            int blocks = 0;
+            std::vector<Event> clock;
+            for (const auto& e : render (seq, 48000, [&]
+                 {
+                     if (jumping && ++blocks % 9 == 0)
+                         seq.simplePlayer().jumpTo = blocks % 5;
+                     return 512;
+                 }))
+                if (e.kind == Event::clock || e.kind == Event::start)
+                    clock.push_back (e);
+            return clock;
+        };
+        const auto plain = clockFor (simple::Direction::forward, simple::Resolution::sixteenth, false);
+        expectEquals ((int) plain.size(), 1 + 48, "Start, then 24 clocks a beat for two beats");
+        expect (! plain.empty() && plain.front().kind == Event::start && plain.front().position == 0, "Start at Play");
+        expect (clockFor (simple::Direction::pingPong, simple::Resolution::quarter, true) == plain, "Ping-pong, quarter notes, jumps");
+        expect (clockFor (simple::Direction::random, simple::Resolution::eighth, true) == plain, "Random, eighth notes, jumps");
+
+        beginTest ("the play head plugins read counts time since Play, whatever the step order");
+        HostEngine::Options options;
+        options.dataDir = testutil::freshDir ("simple-playhead");
+        options.openAudioDevice = false;
+        HostEngine engine (options);
+        engine.simpleSequence().direction = simple::Direction::reverse;
+        engine.simpleSequence().resolution = simple::Resolution::quarter;
+        engine.simpleSequenceChanged();
+        auto& seq = engine.sequencer();
+        seq.bpm = 120.0;
+        seq.playing = true;
+
+        AudioBuffer<float> buffer (2, 512);
+        const double beatsPerBlock = 512 * 120.0 / 60.0 / options.offlineSampleRate;
+        double previous = -1.0;
+        int steady = 0;
+        constexpr int blocks = 200;
+        for (int i = 0; i < blocks; ++i)
+        {
+            if (i % 50 == 25)
+                seq.simplePlayer().jumpTo = i % 8;
+            engine.renderOffline (buffer);
+            const auto position = engine.transport().getPosition();
+            const double beats = position.hasValue() ? position->getPpqPosition().orFallback (-1.0) : -1.0;
+            if (previous >= 0.0 && std::abs (beats - previous - beatsPerBlock) < 1e-9)
+                ++steady;
+            previous = beats;
+        }
+        expectEquals (steady, blocks - 1, "blocks after which the play head moved on by exactly one block");
+    }
+};
+
+namespace
+{
+    SimpleStepOrderTests simpleStepOrderTests;
+    SimplePlayerTests simplePlayerTests;
+}

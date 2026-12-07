@@ -2,20 +2,7 @@
 
 #include "HostEngine.h"
 #include "TempoSlider.h"
-
-// Note entry for the Pattern sequencer's step inspector. Values are MIDI note numbers;
-// in white-key mode, turning it or typing a note lands on white keys only.
-class PatternNoteSlider final : public juce::Slider
-{
-public:
-    std::function<notes::Scale()> getScale = [] { return notes::Scale::chromatic; };
-
-    double snapValue (double attempted, DragMode) override
-    {
-        const int target = juce::roundToInt (attempted);
-        return notes::snap (target, getScale(), target > juce::roundToInt (getValue()) ? 1 : -1, notes::patternRange);
-    }
-};
+#include "NoteKnob.h"
 
 // The Pattern sequencer's screen: pattern and chain selection, pattern settings,
 // the 16-step grid for the page shown, the inspector for the selected step, and the
@@ -34,7 +21,7 @@ public:
     // Re-reads the project, after a session load for example
     void refresh();
 
-    // A line about steps that play a different note because of the white-key scale, or empty
+    // A line about steps that play another note than the one entered, because of the scale, or empty
     juce::String getScaleNotice() const;
 
     // The edit row's commands, also on Ctrl+C, Ctrl+V and Delete. Copy and Clear act on
@@ -63,7 +50,7 @@ public:
     juce::Button& getChainClearButton()              { return chainClear; }
     juce::Button& getFillLatch()                     { return fillLatch; }
     juce::Button& getRetrigButton()                  { return retrigOn; }
-    PatternNoteSlider& getNoteSlider()               { return noteSlider; }
+    NoteKnob& getNoteSlider()                        { return noteSlider; }
     juce::Slider& getVelocitySlider()                { return velocitySlider; }
     juce::Slider& getNudgeSlider()                   { return nudgeSlider; }
     juce::Slider& getLengthSlider()                  { return patternLength; }
@@ -156,7 +143,7 @@ private:
     juce::Label stepLabel, noteLabel { {}, "Note" }, velocityLabel { {}, "Vel" }, trigLengthLabel { {}, "Length" },
                 nudgeLabel { {}, "Nudge" }, conditionLabel { {}, "Condition" }, retrigLabel { {}, "Retrig" },
                 fadeLabel { {}, "Fade" };
-    PatternNoteSlider noteSlider;
+    NoteKnob noteSlider { notes::patternRange };
     juce::Slider velocitySlider, nudgeSlider, conditionValue, conditionB, fadeSlider;
     juce::ComboBox trigLength, conditionBox, retrigRate, retrigLength;
     juce::ToggleButton retrigOn { "On" };

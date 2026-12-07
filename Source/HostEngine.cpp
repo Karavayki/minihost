@@ -61,11 +61,11 @@ HostEngine::HostEngine (Options o) : options (std::move (o))
     auto seq = std::make_unique<StepSequencer>();
     sequencerProcessor = seq.get();
     sequencerNode = graph.addNode (std::move (seq));
+    sequencerProcessor->simplePlayer().setSequence (simpleSteps);
+    sequencerProcessor->patternPlayer().setProject (patterns);
 
     // The graph hands this play head to every plugin. Without it JUCE's player
     // supplies one with no tempo or bar position, so tempo-synced plugins can't follow.
-    sequencerProcessor->patternPlayer().setProject (patterns);
-
     timeline = std::make_unique<Transport> (*sequencerProcessor);
     timeline->setSampleRate (options.offlineSampleRate);
     graph.setPlayHead (timeline.get());
@@ -238,6 +238,7 @@ void HostEngine::timerCallback()
 {
     mlog::messageThreadTick();
     ++timerTicks;
+    sequencer().simplePlayer().collectGarbage();
     sequencer().patternPlayer().collectGarbage();
 
     reportBadAudio();
@@ -764,6 +765,11 @@ void HostEngine::clearRejected()
     sendChangeMessage();
 }
 
+void HostEngine::simpleSequenceChanged()
+{
+    sequencer().simplePlayer().setSequence (simpleSteps);
+}
+
 void HostEngine::patternsChanged()
 {
     sequencer().patternPlayer().setProject (patterns);
@@ -775,7 +781,6 @@ void HostEngine::saveSession()
     auto& seq = sequencer();
     XmlElement root ("MiniHostSession");
     root.setAttribute ("bpm", seq.bpm.load());
-    root.setAttribute ("gate", seq.gate.load());
     root.setAttribute ("channel", seq.midiChannel.load());
     root.setAttribute ("scale", seq.scale.load());
     root.setAttribute ("quantizeRecording", (int) seq.quantizeRecording.load());
@@ -788,16 +793,8 @@ void HostEngine::saveSession()
     root.setAttribute ("programChangeChannel", seq.programChangeChannel.load());
     root.setAttribute ("mode", seq.mode.load() == (int) StepSequencer::Mode::pattern ? "pattern" : "simple");
     root.setAttribute ("pattern", seq.patternPlayer().requestedPattern.load());
+    root.addChildElement (simpleSteps.toXml().release());
     root.addChildElement (patterns.toXml().release());
-
-    auto* steps = root.createNewChildElement ("Steps");
-    for (auto& step : seq.steps)
-    {
-        auto* e = steps->createNewChildElement ("Step");
-        e->setAttribute ("on", (int) step.on.load());
-        e->setAttribute ("note", step.note.load());
-        e->setAttribute ("velocity", step.velocity.load());
-    }
 
     for (int i = 0; i < numSlots; ++i)
     {
@@ -859,9 +856,8 @@ void HostEngine::restoreSession()
 
     auto& seq = sequencer();
     seq.bpm = xml->getDoubleAttribute ("bpm", 120.0);
-    seq.gate = xml->getDoubleAttribute ("gate", 0.5);
     seq.midiChannel = xml->getIntAttribute ("channel", 1);
-    seq.scale = xml->getIntAttribute ("scale") == 1 ? 1 : 0;
+    seq.scale = (int) notes::scaleFromInt (xml->getIntAttribute ("scale"));
     seq.quantizeRecording = xml->getBoolAttribute ("quantizeRecording");
     seq.keysEnabled = xml->getBoolAttribute ("keys", true);
     seq.keysTranspose = jlimit (-48, 48, xml->getIntAttribute ("keysTranspose"));
@@ -883,19 +879,11 @@ void HostEngine::restoreSession()
     patternsChanged();
     patternEditing.setSavedState (patterns); // Reload goes back to this
 
-    int stepsRead = 0;
-    if (auto* steps = xml->getChildByName ("Steps"))
+    const auto restoredSteps = simple::readSession (*xml);
+    if (restoredSteps)
     {
-        for (auto* e : steps->getChildWithTagNameIterator ("Step"))
-        {
-            if (stepsRead == StepSequencer::numSteps)
-                break;
-
-            auto& step = seq.steps[(size_t) stepsRead++];
-            step.on = e->getBoolAttribute ("on");
-            step.note = notes::snap (e->getIntAttribute ("note", 60), notes::Scale::chromatic); // into C0..C5, sharps kept
-            step.velocity = jlimit (1, 127, e->getIntAttribute ("velocity", 100));
-        }
+        simpleSteps = *restoredSteps;
+        simpleSequenceChanged();
     }
 
     int loadsStarted = 0;
@@ -929,7 +917,8 @@ void HostEngine::restoreSession()
 
     const auto patternsWithTrigs = std::count_if (patterns.patterns.begin(), patterns.patterns.end(),
                                                   [] (const pattern::Pattern& p) { return ! p.isEmpty(); });
-    mlog::info ("session: restored " + countOf (stepsRead, "step") + ", " + countOf (patternsWithTrigs, "pattern") + " with trigs and the "
+    mlog::info ("session: restored " + (restoredSteps ? countOf (simpleSteps.length, "Simple step") : String ("no Simple steps"))
+                + ", " + countOf (patternsWithTrigs, "pattern") + " with trigs and the "
                 + StepSequencer::modeName ((StepSequencer::Mode) seq.mode.load()) + " sequencer; loading " + countOf (loadsStarted, "plugin"));
     sendChangeMessage();
 }

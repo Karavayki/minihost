@@ -777,7 +777,7 @@ public:
             {
                 const auto m = meta.getMessage();
                 endedPattern |= m.isNoteOff() && m.getNoteNumber() == 72;
-                startedSimple |= m.isNoteOn() && m.getNoteNumber() == seq.playedNote (0);
+                startedSimple |= m.isNoteOn() && m.getNoteNumber() == simple::Sequence().steps[0].note;
             }
             expect (endedPattern, "pattern note ended");
             expect (startedSimple, "Simple step 1 played");

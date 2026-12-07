@@ -43,6 +43,12 @@ public:
 
     StepSequencer& sequencer()          { return *sequencerProcessor; }
 
+    // The Simple sequencer's steps. Edit them here, then call simpleSequenceChanged()
+    // so the audio thread plays the new version.
+    simple::Sequence& simpleSequence()  { return simpleSteps; }
+    const simple::Sequence& simpleSequence() const { return simpleSteps; }
+    void simpleSequenceChanged();
+
     // The Pattern sequencer's patterns. Edit them here, then call patternsChanged()
     // so the audio thread plays the new version.
     pattern::Project& patternProject()  { return patterns; }
@@ -178,6 +184,7 @@ private:
     Metronome* click = nullptr; // owned by the graph
     StepSequencer* sequencerProcessor = nullptr; // owned by the graph
 
+    simple::Sequence simpleSteps = simple::Sequence::starter();
     pattern::Project patterns;
     pattern::Editor patternEditing;
     std::array<Slot, numSlots> slots;

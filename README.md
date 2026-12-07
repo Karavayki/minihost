@@ -1,7 +1,7 @@
 # MiniHost
 
 A small Linux plugin host. It plays one synth through up to five effects, driven by a
-simple 8-step sequencer or a more complex pattern sequencer, both inspired by popular
+simple 16-step sequencer or a more complex pattern sequencer, both inspired by popular
 hardware sequencers. It hosts VST3 and LV2 plugins and is built with JUCE 8.
 
 ```
@@ -44,9 +44,9 @@ with the same settings doesn't compile JUCE again, run `ccache --set-config base
 1. Click **Scan plugins**. The window stays usable while it runs, and the status bar shows
    progress. The first scan takes under a minute; later scans only test new plugins.
 2. Click the **Synth** row and choose a synth. Click an **FX** row to add an effect.
-3. Press **Play** or Space. In the Simple sequencer, click a step number to turn the step
-   on or off, and drag a knob to change a step's note or velocity, or double-click its
-   value and type, for example `C3` or `60`. The Pattern sequencer is described below.
+3. Press **Play** or Space. In the Simple sequencer, click a step number to turn its note
+   on or off, and drag a knob to change its note, or double-click the value and type, for
+   example `C3` or `60`. Both sequencers are described below.
 4. **Edit** opens a plugin's own window, or a panel of sliders if it has none.
 5. **Audio setup** picks the output device. On a typical desktop PipeWire provides both
    ALSA and JACK. You can enable a MIDI keyboard there too; it plays the synth through
@@ -57,9 +57,34 @@ selected pattern and chain, the live and program change settings, and the plugin
 their settings. It restores them when you start it again. A session saved by
 MiniHost 1.0.0 opens too, in the Simple sequencer and with every pattern empty.
 
+### Simple sequencer
+
+Up to 16 steps in two rows of eight. Each step has a note, a velocity, a gate length and
+three switches. A line under each step shows the values its knob doesn't.
+
+- **Knobs** chooses what the step knobs set: **Note**, **Velocity**, or **Gate**, how much of
+  the step the note is held for, from 5% to 100%.
+- **Buttons** chooses what the step buttons do:
+  - **Gate** turns the note on or off. A step that's off is a rest: it keeps its time.
+  - **Active** skips a step, as if it weren't there, or brings it back.
+  - **Slide** holds the note into the next note played, so a synth set to legato or
+    portamento glides. A slide onto the same note holds it instead of playing it again.
+  - **Jump** makes the step clicked the next one played, on the next step boundary, so the
+    timing holds. While stopped, Play starts from it.
+- **Length** sets how many steps play, from step 1. Steps past it are dimmed.
+- **Direction**: **Forward**, **Reverse**, **Ping-pong** (the end steps play once),
+  **Alternate** (steps 1, 9, 2, 10 and so on, interleaving the two halves of the length)
+  or **Random** among the active steps.
+- **Step** sets each step's length: **1/4**, **1/8** or **1/16** of a note.
+- **Reset** turns every gate on, makes every step active and removes the slides. Notes,
+  velocities and gate lengths stay.
+
+A session from MiniHost 1.0 or 2.0 opens as eight steps, each held for the old global gate,
+with no skips or slides.
+
 ### Pattern sequencer
 
-The button left of **Notes** switches between the **Simple sequencer** (the 8 knobs) and
+The button left of **Notes** switches between the **Simple sequencer** (16 steps) and
 the **Pattern sequencer**. Both keep their notes when you switch. If you switch while
 playing, the other sequencer starts from its first step. The Pattern sequencer plays one
 track on the synth and sends it notes, velocities, note lengths and clock, nothing else.
@@ -154,16 +179,16 @@ pattern sets its own tempo, the BPM control changes with it.
 The Simple sequencer's notes go from C0 to C5, the Pattern sequencer's from C0 to C7.
 MiniHost names notes with middle C (MIDI 60) as C3.
 
-The **Notes** button switches between **Chromatic** (all 12 notes) and
-**C major / A minor**, which share the seven white keys. It applies to both sequencers.
-In C major / A minor:
+The **Notes** box chooses **Chromatic** (all 12 notes), **C major / A minor**, which share
+the seven white keys, or **C minor** (C D E♭ F G A♭ B♭). It applies to both sequencers.
+In a scale:
 
-- turning a note control or typing a note only lands on white keys;
-- a step you set to a sharp keeps it, but plays the white key below. It shows the note it
-  plays in amber: on the knob in the Simple sequencer, on the grid and in the Note box in
-  the Pattern sequencer. Its tooltip names the note you set, and a line next to the Notes
-  button lists the steps that play a different note;
-- switching back to Chromatic plays your sharps again.
+- turning a note control or typing a note only lands on notes in the scale;
+- a step you set to a note outside the scale keeps it, but plays the nearest note below in
+  the scale. It shows the note it plays in amber: on the knob in the Simple sequencer, on
+  the grid and in the Note box in the Pattern sequencer. Its tooltip names the note you
+  set, and a line next to the Notes box lists the steps that play another note;
+- switching back to Chromatic plays your notes as entered again.
 
 ## How MiniHost protects itself from broken plugins
 
@@ -221,9 +246,9 @@ can keep working.
 
 | Suite | Checks |
 |---|---|
-| `unit` | Both sequencers' timing and MIDI clock are identical at every buffer size; the Pattern sequencer's nudge, swing, speed, lengths, retrigs, chance, every trig condition, Fill, queued patterns, change length, chains (including one built while playing) and pattern tempo play as specified, and notes that don't fit in a block are counted; live notes pass through to the synth; recording places notes on their steps with nudge, velocity and held length, with and without Rec on grid, overdubs on later passes and never writes the Simple sequencer; the count-in delays the first recorded note by exactly one bar; the click sounds once on every beat with the right accents and volume; quantize strength, tap tempo and the computer keyboard's layout and transpose work; copy, paste and clear work on steps, pages and patterns, with undo by repeating, and temp save and reload too; program change selects patterns on the chosen channel, exactly at the change point, ends the chain and isn't passed to the synth; decimal tempos are shown, typed, stepped by whole BPM, saved and timed exactly; edits are described for the log as before and after; edits reach the audio thread through the lock-free hand-over, and that hand-over, the recorder's queue and the computer keyboard's queue keep their data whole and in order with two threads hammering them; plugins in the engine see the tempo and beat position; gate and tempo are exact, notes never stick, notes stay within each sequencer's range and in the scale, note names parse, the sample guard works, and sessions save and load; a session saved by MiniHost 1.0.0 opens and plays with its steps and settings, takes a new session's values for everything it doesn't have, patterns included, and is saved in the v2 format, which opens the same; this README lists every source file, command-line option and note range |
+| `unit` | Both sequencers' timing and MIDI clock are identical at every buffer size; the Simple sequencer plays each direction in the right order over several passes, with odd lengths and skipped steps, keeps a rest's time, ends each step's note on the exact sample of its gate length, overlaps slides and ties repeated notes, times quarter, eighth and sixteenth steps, jumps on the next step and starts Play from a chosen step, never leaves a note stuck through random edits, jumps, scale changes and Stop, and leaves the MIDI clock and the plugins' play head alone whatever the step order; its session format reads back as saved and repairs values out of range; the Pattern sequencer's nudge, swing, speed, lengths, retrigs, chance, every trig condition, Fill, queued patterns, change length, chains (including one built while playing) and pattern tempo play as specified, and notes that don't fit in a block are counted; live notes pass through to the synth; recording places notes on their steps with nudge, velocity and held length, with and without Rec on grid, overdubs on later passes and never writes the Simple sequencer; the count-in delays the first recorded note by exactly one bar; the click sounds once on every beat with the right accents and volume; quantize strength, tap tempo and the computer keyboard's layout and transpose work; copy, paste and clear work on steps, pages and patterns, with undo by repeating, and temp save and reload too; program change selects patterns on the chosen channel, exactly at the change point, ends the chain and isn't passed to the synth; decimal tempos are shown, typed, stepped by whole BPM, saved and timed exactly; edits are described for the log as before and after; edits reach the audio thread through the lock-free hand-over, and that hand-over, the recorder's queue and the computer keyboard's queue keep their data whole and in order with two threads hammering them; plugins in the engine see the tempo and beat position; gate and tempo are exact, notes never stick, notes stay within each sequencer's range and in each of the three scales, note names parse, the sample guard works, and sessions save and load; a session saved by MiniHost 1.0.0 opens and plays with its steps and settings, takes a new session's values for everything it doesn't have, patterns included, and is saved in the v2 format, which opens the same; this README lists every source file, command-line option and note range |
 | `integration` | The scanner survives plugins built to crash and to hang (`Tests/fixtures`), the test run rejects LV2 plugins built to crash, hang and output NaN, every installed plugin that passes loads and plays without invalid output, a NaN plugin is contained in its slot, a synth with five effects plays, the Pattern sequencer plays a real synth through a chain of patterns, steps copied into another pattern and chosen by program change play through a real synth, sessions restore, a session saved by MiniHost 1.0.0 opens with its plugins and their settings and plays its steps, scan results are saved the moment a scan finishes, and parallel test runs give the same verdicts as one at a time |
-| `gui_e2e` | With a real window, audio device and plugins: scanning doesn't block the window; Play moves the playhead through all eight steps (checked on screen) and makes sound; steps, knobs, tempo, the scale switch and its amber markers, Bypass, Space and plugin editors work; the Pattern sequencer's screen switches in, takes trigs from the grid, edits a step, queues a pattern while playing, and builds a chain that then plays; a phrase played on the computer keyboard with count-in and click is recorded and then quantized, and tap tempo sets the BPM; steps, a page and a pattern are copied, pasted, undone and cleared through the edit row and the keyboard shortcuts, a temp save is reloaded and the reload undone, a program change from the MIDI input switches the pattern, and a typed decimal tempo is used, with each of these checked in the log; and the UI never stalls |
+| `gui_e2e` | With a real window, audio device and plugins: scanning doesn't block the window; Play moves the playhead through every step (checked on screen) and makes sound; steps, knobs, tempo, the three scales and their amber markers; the Simple sequencer's knob and button selectors, gate per step, slides, skips, length, direction, step length, a jump while playing and Reset; Bypass, Space and plugin editors work; the Pattern sequencer's screen switches in, takes trigs from the grid, edits a step, queues a pattern while playing, and builds a chain that then plays; a phrase played on the computer keyboard with count-in and click is recorded and then quantized, and tap tempo sets the BPM; steps, a page and a pattern are copied, pasted, undone and cleared through the edit row and the keyboard shortcuts, a temp save is reloaded and the reload undone, a program change from the MIDI input switches the pattern, and a typed decimal tempo is used, with each of these checked in the log; and the UI never stalls |
 | `app_smoke` | The `MiniHost` program itself starts, logs the version it was built as, quits cleanly, restores its session, plays a session with real plugins, and plays a session saved by MiniHost 1.0.0, which it then saves in the v2 format and opens again |
 
 The MiniHost 1.0.0 session in the integration and smoke tests uses Nekobi, from
@@ -264,7 +289,10 @@ says what each one checks.
 
 | Path | What it does |
 |---|---|
-| `Source/StepSequencer.h` | The sequencer node: MIDI clock, Play and Stop, and the Simple sequencer; hands notes over to the active player |
+| `Source/StepSequencer.h` | The sequencer node: MIDI clock, Play and Stop; hands notes over to the active player |
+| `Source/SimpleSequence.*` | The Simple sequencer's data: steps, length, direction, step length, the step order, save and load |
+| `Source/SimplePlayer.*` | Plays the Simple sequencer on the audio thread: rests, skips, gate lengths, slides and jumps |
+| `Source/SimpleView.*` | The Simple sequencer's screen |
 | `Source/Pattern.*` | The Pattern sequencer's data: trigs, patterns, chains, conditions, save and load |
 | `Source/PatternPlayer.*` | Plays patterns on the audio thread, timed to the sample |
 | `Source/PatternView.*` | The Pattern sequencer's screen |
@@ -280,7 +308,9 @@ says what each one checks.
 | `Source/KeyboardQueue.h` | Hands the computer keyboard's notes to the audio thread without locks |
 | `Source/LivePanel.*` | The live controls: Record, Count-in, Keys, Quantize, Click, Tap tempo |
 | `Source/TapTempo.h` | Tap tempo |
-| `Source/Notes.h` | Note names, the two note ranges (C0 to C5 and C0 to C7) and the two scales |
+| `Source/Notes.h` | Note names, the two note ranges (C0 to C5 and C0 to C7) and the scales |
+| `Source/NoteKnob.h` | The note control both sequencers use, which skips notes outside the scale |
+| `Source/Palette.h` | The colours the screens share |
 | `Source/HostEngine.*` | Audio device, plugin chain, plugin loading, scanning, session, heartbeat log |
 | `Source/SampleGuard.h` | Replaces NaN and infinite samples after each plugin |
 | `Source/Realtime.h` | `MINIHOST_NONBLOCKING`, which marks the audio thread's functions for RealtimeSanitizer |
