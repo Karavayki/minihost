@@ -118,13 +118,13 @@ SimpleView::SimpleView (HostEngine& e) : engine (e)
     startTimerHz (30);
 }
 
-void SimpleView::setUpStep (int i)
+void SimpleView::setUpStep (int index)
 {
-    auto& column = columns[(size_t) i];
+    auto& column = columns[(size_t) index];
 
-    column.button.setButtonText (String (i + 1));
+    column.button.setButtonText (String (index + 1));
     column.button.setColour (TextButton::buttonColourId, palette::stepOff);
-    column.button.onClick = [this, i] { stepClicked (i); };
+    column.button.onClick = [this, index] { stepClicked (index); };
     addAndMakeVisible (column.button);
 
     setUpKnob (column.note, notes::lowest, notes::highest);
@@ -135,36 +135,36 @@ void SimpleView::setUpStep (int i)
         const int note = notes::fromName (typed);
         return note < 0 ? column.note.getValue() : (double) notes::snap (note, column.note.getScale());
     };
-    column.note.onValueChange = [this, &column, i]
+    column.note.onValueChange = [this, &column, index]
     {
-        editStep (i, [&column] (simple::Step& s) { s.note = (int) column.note.getValue(); });
+        editStep (index, [&column] (simple::Step& s) { s.note = (int) column.note.getValue(); });
     };
-    column.note.onDragEnd = [&column, i]
+    column.note.onDragEnd = [&column, index]
     {
-        mlog::info ("ui: " + stepName (i) + " note " + notes::toName ((int) column.note.getValue()));
+        mlog::info ("ui: " + stepName (index) + " note " + notes::toName ((int) column.note.getValue()));
     };
     addChildComponent (column.note);
 
     setUpKnob (column.velocity, 1.0, 127.0);
-    column.velocity.onValueChange = [this, &column, i]
+    column.velocity.onValueChange = [this, &column, index]
     {
-        editStep (i, [&column] (simple::Step& s) { s.velocity = (int) column.velocity.getValue(); });
+        editStep (index, [&column] (simple::Step& s) { s.velocity = (int) column.velocity.getValue(); });
     };
-    column.velocity.onDragEnd = [&column, i]
+    column.velocity.onDragEnd = [&column, index]
     {
-        mlog::info ("ui: " + stepName (i) + " velocity " + String ((int) column.velocity.getValue()));
+        mlog::info ("ui: " + stepName (index) + " velocity " + String ((int) column.velocity.getValue()));
     };
     addChildComponent (column.velocity);
 
     setUpKnob (column.gateLength, simple::shortestGate * 100.0, simple::longestGate * 100.0);
     column.gateLength.setTextValueSuffix ("%");
-    column.gateLength.onValueChange = [this, &column, i]
+    column.gateLength.onValueChange = [this, &column, index]
     {
-        editStep (i, [&column] (simple::Step& s) { s.gateLength = column.gateLength.getValue() / 100.0; });
+        editStep (index, [&column] (simple::Step& s) { s.gateLength = column.gateLength.getValue() / 100.0; });
     };
-    column.gateLength.onDragEnd = [&column, i]
+    column.gateLength.onDragEnd = [&column, index]
     {
-        mlog::info ("ui: " + stepName (i) + " gate length " + String ((int) column.gateLength.getValue()) + "%");
+        mlog::info ("ui: " + stepName (index) + " gate length " + String ((int) column.gateLength.getValue()) + "%");
     };
     addChildComponent (column.gateLength);
 
@@ -198,9 +198,11 @@ void SimpleView::setButtonMode (ButtonMode mode)
     buttonMode = mode;
     buttonModeButtons[(size_t) mode].setToggleState (true, dontSendNotification);
 
-    const auto onColour = mode == ButtonMode::slide ? palette::slide
-                        : mode == ButtonMode::active ? palette::toggleOn
-                                                     : palette::stepOn;
+    auto onColour = palette::stepOn;
+    if (mode == ButtonMode::slide)
+        onColour = palette::slide;
+    else if (mode == ButtonMode::active)
+        onColour = palette::toggleOn;
     for (auto& column : columns)
     {
         column.button.setClickingTogglesState (mode != ButtonMode::jump);
@@ -281,13 +283,13 @@ void SimpleView::refresh()
 // The knobs show the step's values. A note knob shows the note the step plays; when
 // that differs from the note entered, it turns amber and says why. Skipped steps are
 // dimmed, and steps past the length more so.
-void SimpleView::refreshStep (int i)
+void SimpleView::refreshStep (int index)
 {
     const auto& sequence = engine.simpleSequence();
-    const auto& step = sequence.steps[(size_t) i];
-    auto& column = columns[(size_t) i];
+    const auto& step = sequence.steps[(size_t) index];
+    auto& column = columns[(size_t) index];
 
-    const int played = sequence.playedNote (i, scale());
+    const int played = sequence.playedNote (index, scale());
     column.note.setValue (played, dontSendNotification);
     column.velocity.setValue (step.velocity, dontSendNotification);
     column.gateLength.setValue (juce::roundToInt (step.gateLength * 100.0), dontSendNotification);
@@ -316,25 +318,30 @@ void SimpleView::refreshStep (int i)
         case ButtonMode::jump:   column.button.setToggleState (false, dontSendNotification); break;
     }
 
-    const bool inLength = i < sequence.length;
+    const bool inLength = index < sequence.length;
     column.button.setEnabled (inLength || buttonMode != ButtonMode::jump); // a jump past the length is ignored
-    column.details.setText (describeOtherValues (i), dontSendNotification);
+    column.details.setText (describeOtherValues (index), dontSendNotification);
 
-    const float alpha = ! inLength ? 0.35f : step.active ? 1.0f : 0.55f;
+    // Steps past the length fade the most, skipped steps less
+    float alpha = 1.0f;
+    if (! inLength)
+        alpha = 0.35f;
+    else if (! step.active)
+        alpha = 0.55f;
     for (Component* c : std::initializer_list<Component*> { &column.button, &column.note, &column.velocity,
                                                             &column.gateLength, &column.details })
         c->setAlpha (alpha);
 }
 
 // What the knob doesn't show, so every value can be read at once: "100, 50%, slide"
-String SimpleView::describeOtherValues (int i) const
+String SimpleView::describeOtherValues (int index) const
 {
     const auto& sequence = engine.simpleSequence();
-    const auto& step = sequence.steps[(size_t) i];
+    const auto& step = sequence.steps[(size_t) index];
 
     StringArray parts;
     if (knobMode != KnobMode::note)
-        parts.add (notes::toName (sequence.playedNote (i, scale())));
+        parts.add (notes::toName (sequence.playedNote (index, scale())));
     if (knobMode != KnobMode::velocity)
         parts.add (String (step.velocity));
     if (knobMode != KnobMode::gateLength)

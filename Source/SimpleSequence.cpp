@@ -13,8 +13,8 @@ namespace simple
         constexpr const char* resolutionIds[] = { "1/4", "1/8", "1/16" };
         static_assert (std::size (directionIds) == numDirections && std::size (resolutionIds) == numResolutions);
 
-        template <typename Enum, size_t size>
-        Enum fromId (const String& id, const char* const (&ids)[size], Enum fallback)
+        template <typename Enum, size_t Size>
+        Enum fromId (const String& id, const char* const (&ids)[Size], Enum fallback)
         {
             const auto* found = std::find_if (std::begin (ids), std::end (ids), [&id] (const char* each) { return id == each; });
             return found == std::end (ids) ? fallback : static_cast<Enum> (found - std::begin (ids));

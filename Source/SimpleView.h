@@ -66,12 +66,12 @@ private:
 
     void timerCallback() override;
 
-    void setUpStep (int step);
+    void setUpStep (int index);
     void editStep (int step, const std::function<void (simple::Step&)>& change);
     void stepClicked (int step);
     void published();
-    void refreshStep (int step);
-    juce::String describeOtherValues (int step) const;
+    void refreshStep (int index);
+    juce::String describeOtherValues (int index) const;
     notes::Scale scale() const;
 
     HostEngine& engine;
