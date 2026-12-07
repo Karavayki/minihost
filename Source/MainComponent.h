@@ -49,7 +49,7 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void timerCallback() override;
 
-    void refreshPattern();
+    void refreshSequencer();
     juce::String chooseStatusText() const;
     void refreshScaleNotice();
     void refreshSlots();

@@ -26,7 +26,7 @@ namespace simple
             return { .note       = notes::snap (e.getIntAttribute ("note", 60), notes::Scale::chromatic), // into C0..C5, sharps kept
                      .velocity   = jlimit (1, 127, e.getIntAttribute ("velocity", 100)),
                      .gateLength = saved::readNumber (e, "gateLength", defaultGateLength, shortestGate, longestGate),
-                     .gate       = e.getBoolAttribute ("gate", true),
+                     .on         = e.getBoolAttribute ("on", true),
                      .active     = e.getBoolAttribute ("active", true),
                      .slide      = e.getBoolAttribute ("slide", false) };
         }
@@ -112,7 +112,7 @@ namespace simple
         for (size_t i = 0; i < std::size (notes); ++i)
         {
             s.steps[i].note = notes[i];
-            s.steps[i].gate = i % 2 == 0 || i == 7;
+            s.steps[i].on = i % 2 == 0 || i == 7;
         }
         return s;
     }
@@ -126,7 +126,7 @@ namespace simple
     {
         for (auto& step : steps)
         {
-            step.gate = true;
+            step.on = true;
             step.active = true;
             step.slide = false;
         }
@@ -145,7 +145,7 @@ namespace simple
             e->setAttribute ("note", step.note);
             e->setAttribute ("velocity", step.velocity);
             e->setAttribute ("gateLength", step.gateLength);
-            e->setAttribute ("gate", (int) step.gate);
+            e->setAttribute ("on", (int) step.on);
             e->setAttribute ("active", (int) step.active);
             e->setAttribute ("slide", (int) step.slide);
         }
@@ -185,7 +185,7 @@ namespace simple
                     break;
                 auto& step = s.steps[read++];
                 step = readStep (*e, gateLength);
-                step.gate = e->getBoolAttribute ("on");
+                step.on = e->getBoolAttribute ("on");
             }
             return s;
         }

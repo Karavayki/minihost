@@ -10,7 +10,7 @@ namespace
     constexpr int knobModeGroup = 7101, buttonModeGroup = 7102; // radio groups
 
     constexpr const char* knobModeNames[] = { "note", "velocity", "gate length" };
-    constexpr const char* buttonModeNames[] = { "gate", "active", "slide", "jump" };
+    constexpr const char* buttonModeNames[] = { "on", "skip", "slide", "jump" };
 
     void setUpKnob (Slider& knob, double lowest, double highest)
     {
@@ -21,7 +21,7 @@ namespace
 
     String stepName (int step)
     {
-        return "step " + String (step + 1);
+        return "Simple step " + String (step + 1); // as the log names it
     }
 }
 
@@ -79,7 +79,10 @@ SimpleView::SimpleView (HostEngine& e) : engine (e)
     directionBox.setTooltip ("The order the steps play in");
     directionBox.onChange = [this]
     {
-        const auto direction = static_cast<simple::Direction> (directionBox.getSelectedId() - 1);
+        const int index = directionBox.getSelectedId() - 1;
+        if (! isPositiveAndBelow (index, simple::numDirections))
+            return; // nothing chosen
+        const auto direction = static_cast<simple::Direction> (index);
         engine.simpleSequence().direction = direction;
         published();
         mlog::info ("ui: Simple direction " + simple::directionName (direction));
@@ -90,18 +93,21 @@ SimpleView::SimpleView (HostEngine& e) : engine (e)
     resolutionBox.setTooltip ("How long each step is: a quarter, an eighth or a sixteenth note");
     resolutionBox.onChange = [this]
     {
-        const auto resolution = static_cast<simple::Resolution> (resolutionBox.getSelectedId() - 1);
+        const int index = resolutionBox.getSelectedId() - 1;
+        if (! isPositiveAndBelow (index, simple::numResolutions))
+            return; // nothing chosen
+        const auto resolution = static_cast<simple::Resolution> (index);
         engine.simpleSequence().resolution = resolution;
         published();
         mlog::info ("ui: Simple step " + simple::resolutionName (resolution));
     };
 
-    resetButton.setTooltip ("Turns every gate on, makes every step active and removes the slides. Notes, velocities and gate lengths stay.");
+    resetButton.setTooltip ("Turns every step on, removes the skips and the slides. Notes, velocities and gate lengths stay.");
     resetButton.onClick = [this]
     {
         engine.simpleSequence().reset();
         published();
-        mlog::info ("ui: Simple reset: every gate on, every step active, no slides");
+        mlog::info ("ui: Simple reset: every step on, no skips, no slides");
     };
 
     for (Component* c : std::initializer_list<Component*> { &knobsLabel, &buttonsLabel, &lengthLabel, &directionLabel,
@@ -113,7 +119,7 @@ SimpleView::SimpleView (HostEngine& e) : engine (e)
         setUpStep (i);
 
     setKnobMode (KnobMode::note);
-    setButtonMode (ButtonMode::gate);
+    setButtonMode (ButtonMode::on);
     refresh();
     startTimerHz (30);
 }
@@ -201,7 +207,7 @@ void SimpleView::setButtonMode (ButtonMode mode)
     auto onColour = palette::stepOn;
     if (mode == ButtonMode::slide)
         onColour = palette::slide;
-    else if (mode == ButtonMode::active)
+    else if (mode == ButtonMode::skip)
         onColour = palette::toggleOn;
     for (auto& column : columns)
     {
@@ -223,21 +229,21 @@ void SimpleView::editStep (int step, const std::function<void (simple::Step&)>& 
 void SimpleView::stepClicked (int step)
 {
     auto& s = engine.simpleSequence().steps[(size_t) step];
-    const bool on = columns[(size_t) step].button.getToggleState();
+    const bool lit = columns[(size_t) step].button.getToggleState();
 
     switch (buttonMode)
     {
-        case ButtonMode::gate:
-            s.gate = on;
-            mlog::info ("ui: " + stepName (step) + (on ? " gate on" : " gate off, a rest"));
+        case ButtonMode::on:
+            s.on = lit;
+            mlog::info ("ui: " + stepName (step) + (lit ? " on" : " off, a rest"));
             break;
-        case ButtonMode::active:
-            s.active = on;
-            mlog::info ("ui: " + stepName (step) + (on ? " active" : " skipped"));
+        case ButtonMode::skip:
+            s.active = ! lit;
+            mlog::info ("ui: " + stepName (step) + (lit ? " skipped" : " no longer skipped"));
             break;
         case ButtonMode::slide:
-            s.slide = on;
-            mlog::info ("ui: " + stepName (step) + (on ? " slides" : " doesn't slide"));
+            s.slide = lit;
+            mlog::info ("ui: " + stepName (step) + (lit ? " slides" : " doesn't slide"));
             break;
         case ButtonMode::jump:
         {
@@ -312,8 +318,8 @@ void SimpleView::refreshStep (int index)
 
     switch (buttonMode)
     {
-        case ButtonMode::gate:   column.button.setToggleState (step.gate, dontSendNotification); break;
-        case ButtonMode::active: column.button.setToggleState (step.active, dontSendNotification); break;
+        case ButtonMode::on:     column.button.setToggleState (step.on, dontSendNotification); break;
+        case ButtonMode::skip:   column.button.setToggleState (! step.active, dontSendNotification); break;
         case ButtonMode::slide:  column.button.setToggleState (step.slide, dontSendNotification); break;
         case ButtonMode::jump:   column.button.setToggleState (false, dontSendNotification); break;
     }
@@ -346,7 +352,7 @@ String SimpleView::describeOtherValues (int index) const
         parts.add (String (step.velocity));
     if (knobMode != KnobMode::gateLength)
         parts.add (String (juce::roundToInt (step.gateLength * 100.0)) + "%");
-    if (! step.gate)
+    if (! step.on)
         parts.add ("rest");
     if (! step.active)
         parts.add ("skip");

@@ -16,7 +16,7 @@ public:
     static constexpr int preferredHeight = 310;
 
     enum class KnobMode { note, velocity, gateLength };
-    enum class ButtonMode { gate, active, slide, jump };
+    enum class ButtonMode { on, skip, slide, jump };
 
     explicit SimpleView (HostEngine&);
 
@@ -78,7 +78,7 @@ private:
 
     std::array<juce::TextButton, 3> knobModeButtons { juce::TextButton ("Note"), juce::TextButton ("Velocity"),
                                                       juce::TextButton ("Gate") };
-    std::array<juce::TextButton, 4> buttonModeButtons { juce::TextButton ("Gate"), juce::TextButton ("Active"),
+    std::array<juce::TextButton, 4> buttonModeButtons { juce::TextButton ("On"), juce::TextButton ("Skip"),
                                                         juce::TextButton ("Slide"), juce::TextButton ("Jump") };
     juce::Label knobsLabel { {}, "Knobs" }, buttonsLabel { {}, "Buttons" }, lengthLabel { {}, "Length" },
                 directionLabel { {}, "Direction" }, resolutionLabel { {}, "Step" };
@@ -88,7 +88,7 @@ private:
     std::array<StepColumn, simple::maxSteps> columns;
 
     KnobMode knobMode = KnobMode::note;
-    ButtonMode buttonMode = ButtonMode::gate;
+    ButtonMode buttonMode = ButtonMode::on;
     juce::Rectangle<int> gridArea; // the two rows of steps, with the playhead strips above them
     int shownStep = -1;
     juce::uint64 playheadRepaints = 0;

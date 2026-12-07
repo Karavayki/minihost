@@ -418,7 +418,7 @@ private:
         auto& seq = engine.sequencer();
         for (auto& step : engine.simpleSequence().steps)
         {
-            step.gate = true;
+            step.on = true;
             step.velocity = 110;
         }
         engine.simpleSequenceChanged();
@@ -469,7 +469,7 @@ private:
             step.note = 48 + i;
             step.velocity = 110;
         }
-        sequence.steps[4].gate = false;    // a rest
+        sequence.steps[4].on = false;    // a rest
         sequence.steps[9].active = false;  // skipped
         sequence.steps[2].slide = true;    // into step 4's note
         sequence.steps[6].slide = true;    // into step 8, the same note, so it's held

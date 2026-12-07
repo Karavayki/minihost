@@ -79,8 +79,8 @@ public:
     std::atomic<double> playHeadBpm { 0.0 }, playHeadBeats { -1.0 };
     std::atomic<bool> playHeadPlaying { false };
 
-    SimplePlayer& simplePlayer()   { return simple; }
-    PatternPlayer& patternPlayer() { return patterns; }
+    SimplePlayer& simplePlayer()   { return simpleSequencer; }
+    PatternPlayer& patternPlayer() { return patternSequencer; }
 
     //==============================================================================
     void prepareToPlay (double newSampleRate, int) override
@@ -88,8 +88,8 @@ public:
         sampleRate = newSampleRate > 0 ? newSampleRate : 44100.0;
         keyboard.clear();
         grid.prepare (sampleRate);
-        simple.prepare (sampleRate);
-        patterns.prepare (sampleRate);
+        simpleSequencer.prepare (sampleRate);
+        patternSequencer.prepare (sampleRate);
     }
 
     void releaseResources() override {}
@@ -242,7 +242,7 @@ private:
             if (! m.isNoteOnOrOff())
                 continue;
 
-            const auto at = patterns.positionOf (meta.samplePosition - startAt, played);
+            const auto at = patternSequencer.positionOf (meta.samplePosition - startAt, played);
             if (m.isNoteOn())
                 recorder.noteOn (at.pattern, at.steps, at.length, m.getNoteNumber(), m.getVelocity(), onGrid);
             else
@@ -287,7 +287,7 @@ private:
 
             const int program = m.getProgramChangeNumber();
             if (program < pattern::numPatterns)
-                patterns.requestedPattern = program; // the player takes it at the change point, as a click would
+                patternSequencer.requestedPattern = program; // the player takes it at the change point, as a click would
             lastProgramChange = program;
             programChanges.fetch_add (1, std::memory_order_relaxed);
         }
@@ -297,16 +297,16 @@ private:
     NotePlayer& player()
     {
         if (activeMode == Mode::pattern)
-            return patterns;
-        return simple;
+            return patternSequencer;
+        return simpleSequencer;
     }
 
     KeyboardQueue keyboard; // computer-keyboard notes, from the message thread
     juce::MidiBuffer live, rendered, kept; // reused every block, so the audio thread doesn't allocate
     const Timeline* timeline = nullptr;
 
-    SimplePlayer simple { scale, notesSent };
-    PatternPlayer patterns { bpm, scale, notesSent };
+    SimplePlayer simpleSequencer { scale, notesSent };
+    PatternPlayer patternSequencer { bpm, scale, notesSent };
     Mode activeMode = Mode::simple;
     double sampleRate = 44100.0;
     BeatGrid grid;            // beats since Play, for the clock and the switch between sequencers

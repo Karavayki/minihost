@@ -23,7 +23,7 @@ namespace
         for (int i = 0; i < s.length; ++i)
         {
             auto& step = s.steps[(size_t) i];
-            step.gate = i % 2 == 0;
+            step.on = i % 2 == 0;
             step.note = 60 + i;
             step.velocity = 100 - i * 5;
             step.gateLength = 0.5;
@@ -34,7 +34,7 @@ namespace
     simple::Sequence allGatesOn (simple::Sequence s)
     {
         for (auto& step : s.steps)
-            step.gate = true;
+            step.on = true;
         return s;
     }
 
@@ -317,7 +317,7 @@ private:
         beginTest ("with every step off, nothing plays but the playhead still moves");
         auto rests = testSequence();
         for (auto& step : rests.steps)
-            step.gate = false;
+            step.on = false;
         StepSequencer seq; setTestPattern (seq, rests);
         seq.playing = true;
         expect (only (Event::on, render (seq, 30000, blocksOf (512))).empty());
@@ -961,7 +961,7 @@ private:
             step.note = 40 + i * 2;
             step.velocity = 10 + i * 7;
             step.gateLength = (i + 1) / 16.0;
-            step.gate = i % 3 != 0;
+            step.on = i % 3 != 0;
             step.active = i != 4;
             step.slide = i % 5 == 2;
         }
@@ -997,7 +997,7 @@ private:
             const auto& want = v1session::steps[i];
             const auto& got = simple.steps[i];
             const auto step = "step " + String ((int) i + 1) + " ";
-            expect (got.gate == want.on, step + "gate");
+            expect (got.on == want.on, step + "gate");
             expectEquals (got.note, want.note, step + "note");
             expectEquals (got.velocity, want.velocity, step + "velocity");
             expectWithinAbsoluteError (got.gateLength, v1session::gate, 1e-9, step + "gate length");

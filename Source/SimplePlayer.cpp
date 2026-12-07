@@ -75,7 +75,7 @@ void SimplePlayer::startStep (MidiBuffer& midi, int at, int channel, double step
     else
         playhead = simple::next (s, playhead, random.nextFloat());
 
-    const bool plays = playhead.step >= 0 && s.steps[(size_t) playhead.step].gate;
+    const bool plays = playhead.step >= 0 && s.steps[(size_t) playhead.step].on;
     const int note = plays ? s.playedNote (playhead.step, notes::scaleFromInt (scale.load())) : -1;
 
     if (soundingNote >= 0 && ! sliding)

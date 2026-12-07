@@ -80,7 +80,7 @@ MainComponent::MainComponent (HostEngine& e) : engine (e), simpleView (e), patte
     addAndMakeVisible (audioStatus);
 
     engine.addChangeListener (this);
-    refreshPattern();
+    refreshSequencer();
     refreshSlots();
 
     // Buttons and combo boxes leave the keys to the window, so the computer keyboard keeps
@@ -125,7 +125,7 @@ void MainComponent::setScale (notes::Scale scale)
 {
     engine.sequencer().scale = (int) scale;
     mlog::info ("ui: notes " + notes::scaleName (scale));
-    refreshPattern();
+    refreshSequencer();
 
     if (scaleNotice.getText().isNotEmpty())
         mlog::info ("ui: " + scaleNotice.getText());
@@ -140,7 +140,7 @@ void MainComponent::setMode (StepSequencer::Mode mode)
 {
     engine.sequencer().mode = (int) mode;
     mlog::info ("ui: " + StepSequencer::modeName (mode) + " sequencer");
-    refreshPattern();
+    refreshSequencer();
 }
 
 bool MainComponent::keyPressed (const KeyPress& key)
@@ -181,11 +181,11 @@ void MainComponent::focusLost (FocusChangeType)
 
 void MainComponent::handleCommandMessage (int)
 {
-    refreshPattern(); // tap tempo changed the tempo
+    refreshSequencer(); // tap tempo changed the tempo
 }
 
 //==============================================================================
-void MainComponent::refreshPattern()
+void MainComponent::refreshSequencer()
 {
     const auto& seq = engine.sequencer();
     bpmSlider.setValue (seq.bpm.load(), dontSendNotification);
@@ -270,13 +270,13 @@ String MainComponent::chooseStatusText() const
     if (const auto scanResult = engine.getScanStatus(); scanResult.isNotEmpty())
         return scanResult;
 
-    return "Space starts and stops. Knobs and Buttons choose what the step controls set.";
+    return patternMode() ? "Space starts and stops. Click an empty step to add a trig, and a selected trig to remove it."
+                         : "Space starts and stops. Knobs and Buttons choose what the step controls set.";
 }
 
 void MainComponent::changeListenerCallback (ChangeBroadcaster*)
 {
-    patternView.refresh();
-    refreshPattern(); // also picks up a restored session
+    refreshSequencer(); // also picks up a restored session
     refreshSlots();
 }
 

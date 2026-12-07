@@ -16,11 +16,12 @@ namespace capture
 
     struct Event
     {
-        int64 position;
         enum class Kind { on, off, allOff, clock, start, stop, other };
         using enum Kind;
-        Kind kind;
-        int note, velocity, channel;
+
+        int64 position = 0;
+        Kind kind = other;
+        int note = 0, velocity = 0, channel = 0;
 
         bool operator== (const Event&) const = default;
     };

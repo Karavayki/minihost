@@ -4,6 +4,7 @@
 #include "TestHelpers.h"
 #include "HostEngine.h"
 #include "MainComponent.h"
+#include <algorithm>
 
 using namespace juce;
 
@@ -168,7 +169,7 @@ private:
         auto& seq = engine->sequencer();
         expect (! seq.playing.load(), "not playing before Play is pressed");
         for (auto& step : engine->simpleSequence().steps)
-            step.gate = true;
+            step.on = true;
         engine->simpleSequenceChanged();
         view.refresh();
         engine->meter.peakEver = 0.0f;
@@ -177,11 +178,16 @@ private:
 
         ui.getPlayButton().triggerClick();
         std::set<int> stepsShown;
-        testutil::pumpFor (3000, &overall, [&] { stepsShown.insert (view.getShownStep()); });
-        stepsShown.erase (-1);
+        const auto everyStep = (size_t) engine->simpleSequence().length;
+        const auto played = [&]
+        {
+            return stepsShown.size() == everyStep && view.getPlayheadRepaints() - repaintsBefore >= 16
+                && seq.notesSent.load() - notesBefore >= 16;
+        };
+        testutil::pumpUntil (played, 6000, &overall, [&] { if (view.getShownStep() >= 0) stepsShown.insert (view.getShownStep()); });
 
         expect (ui.getPlayButton().getToggleState() && seq.playing.load(), "playing");
-        expectEquals ((int) stepsShown.size(), engine->simpleSequence().length, "steps the playhead showed");
+        expectEquals ((int) stepsShown.size(), (int) everyStep, "steps the playhead showed");
         expect (view.getPlayheadRepaints() - repaintsBefore >= 16, "the playhead was redrawn as it moved");
         expect (seq.notesSent.load() - notesBefore >= 16, "notes were sent");
         expect (engine->meter.peakEver.load() > 0.001f, "sound reached the output (peak " + String (engine->meter.peakEver.load()) + ")");
@@ -205,14 +211,14 @@ private:
         beginTest ("step buttons turn notes on and off");
         auto& view = window->content->getSimpleView();
         const auto& steps = engine->simpleSequence().steps;
-        const bool before = steps[2].gate;
+        const bool before = steps[2].on;
         view.getStepButton (2).triggerClick();
         testutil::pumpFor (200, &overall);
-        expect (steps[2].gate != before, "toggled");
+        expect (steps[2].on != before, "toggled");
         expect (view.getStepDetails (2).contains ("rest") == before, "details: " + view.getStepDetails (2));
         view.getStepButton (2).triggerClick();
         testutil::pumpFor (200, &overall);
-        expect (steps[2].gate == before, "toggled back");
+        expect (steps[2].on == before, "toggled back");
     }
 
     void editSteps()
@@ -336,15 +342,15 @@ private:
         expect (view.getStepDetails (0).startsWith ("C3, "), "details show the note: " + view.getStepDetails (0));
 
         click (view.getButtonModeButton (ButtonMode::slide));
-        expect (! view.getButtonModeButton (ButtonMode::gate).getToggleState(), "Gate is no longer lit");
+        expect (! view.getButtonModeButton (ButtonMode::on).getToggleState(), "On is no longer lit");
         click (view.getStepButton (1));
         expect (sequence.steps[1].slide, "step 2 slides");
         expect (view.getStepDetails (1).endsWith ("slide"), "details: " + view.getStepDetails (1));
 
-        click (view.getButtonModeButton (ButtonMode::active));
-        expect (view.getStepButton (1).getToggleState(), "the buttons show active steps");
+        click (view.getButtonModeButton (ButtonMode::skip));
+        expect (! view.getStepButton (1).getToggleState(), "the buttons light only skipped steps");
         click (view.getStepButton (3));
-        expect (! sequence.steps[3].active, "step 4 is skipped");
+        expect (! sequence.steps[3].active && view.getStepButton (3).getToggleState(), "step 4 is skipped, and lit");
 
         view.getLengthSlider().setValue (12.0, sendNotificationSync);
         view.getDirectionBox().setSelectedId ((int) simple::Direction::pingPong + 1, sendNotificationSync);
@@ -355,7 +361,10 @@ private:
         expect (view.getStepButton (12).getAlpha() < 0.5f, "steps past the length are dimmed");
 
         std::set<int> stepsShown;
-        testutil::pumpFor (3000, &overall, [&] { stepsShown.insert (view.getShownStep()); });
+        const std::set<int> playable { 0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11 };
+        expect (testutil::pumpUntil ([&] { return std::ranges::includes (stepsShown, playable); }, 8000, &overall,
+                                     [&] { stepsShown.insert (view.getShownStep()); }),
+                "the playhead reached every step within the length except the skipped one");
         expect (! stepsShown.contains (3), "the skipped step never plays");
         expect (! stepsShown.contains (12), "nothing past the length plays");
 
@@ -372,8 +381,8 @@ private:
         expect (screenshot.getSize() > 0, "screenshot saved");
 
         click (view.getResetButton());
-        expect (std::ranges::all_of (sequence.steps, [] (const simple::Step& s) { return s.gate && s.active && ! s.slide; }),
-                "Reset: every gate on, every step active, no slides");
+        expect (std::ranges::all_of (sequence.steps, [] (const simple::Step& s) { return s.on && s.active && ! s.slide; }),
+                "Reset: every step on, no skips, no slides");
         expectWithinAbsoluteError (sequence.steps[0].gateLength, 0.8, 1e-9, "gate lengths stay");
 
         // Back to how the later stories expect it
@@ -381,7 +390,7 @@ private:
         view.getDirectionBox().setSelectedId ((int) simple::Direction::forward + 1, sendNotificationSync);
         view.getResolutionBox().setSelectedId ((int) simple::Resolution::sixteenth + 1, sendNotificationSync);
         click (view.getKnobModeButton (KnobMode::note));
-        click (view.getButtonModeButton (ButtonMode::gate));
+        click (view.getButtonModeButton (ButtonMode::on));
         expect (view.getNoteKnob (0).isVisible(), "the knobs set notes again");
     }
 

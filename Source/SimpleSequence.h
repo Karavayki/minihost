@@ -30,7 +30,7 @@ namespace simple
         int note = 60;           // as entered; Sequence::playedNote() applies the range and the scale
         int velocity = 100;      // 1..127
         double gateLength = 0.5; // how much of the step the note is held for, shortestGate..longestGate
-        bool gate = true;        // off: a rest, the step keeps its time and plays nothing
+        bool on = true;          // off: a rest, the step keeps its time and plays nothing
         bool active = true;      // off: the step is skipped, as if it weren't there
         bool slide = false;      // the note is held into the next note played, and a next note
                                  // at the same pitch doesn't start again
@@ -45,7 +45,8 @@ namespace simple
         Direction direction = Direction::forward;
         Resolution resolution = Resolution::sixteenth;
 
-        // Something to hear the first time Play is pressed: eight steps, every other one a rest
+        // Something to hear the first time Play is pressed: eight steps, of which 1, 3, 5, 7
+        // and 8 play and the others rest
         static Sequence starter();
 
         // The note a step plays: its stored note, clamped to C0..C5 and moved into the scale
