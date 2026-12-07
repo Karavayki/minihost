@@ -34,6 +34,11 @@ cmake --build build
 ./build/MiniHost_artefacts/Release/MiniHost
 ```
 
+If [ccache](https://ccache.dev) is installed, compiles go through it, so files that compile the
+same as in an earlier build come from its cache. To let build folders share it, so a new folder
+with the same settings doesn't compile JUCE again, run `ccache --set-config base_dir=$HOME` once.
+`-DMINIHOST_CCACHE=OFF` turns ccache off.
+
 ## Use
 
 1. Click **Scan plugins**. The window stays usable while it runs, and the status bar shows

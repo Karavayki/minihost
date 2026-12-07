@@ -11,6 +11,17 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # can't stop anyone's build; the presets in CMakePresets.json turn it on.
 option(MINIHOST_WERROR "Treat warnings in MiniHost's own code as errors" OFF)
 
+# Compiles go through ccache when it's installed, so a file compiled before with the same
+# command and inputs, after switching branches for example, comes from its cache.
+option(MINIHOST_CCACHE "Compile through ccache when it's installed" ON)
+if(MINIHOST_CCACHE)
+    find_program(CCACHE_PROGRAM ccache)
+    if(CCACHE_PROGRAM)
+        set(CMAKE_C_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+        set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+    endif()
+endif()
+
 # Sanitizers, for the test builds in CMakePresets.json: "address,undefined", "thread"
 # or "realtime". They apply to everything built, JUCE included, so that every call
 # across the boundary is checked. "realtime" needs Clang; it turns on the checks
@@ -147,10 +158,14 @@ if(MINIHOST_BUILD_TESTS)
         ${MINIHOST_DEFINES}
         JUCE_MODAL_LOOPS_PERMITTED=1
         JUCE_UNIT_TESTS=1
-        MINIHOST_FIXTURE_DIR="${FIXTURE_DIR}"
-        MINIHOST_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
         JUCE_APPLICATION_NAME_STRING="MiniHostTests"
         JUCE_APPLICATION_VERSION_STRING="test")
+
+    # Only the test files need these paths. Kept off JUCE's files and ours, those compile
+    # the same in every build folder, so ccache can share them between folders.
+    set_property(SOURCE ${MINIHOST_TEST_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS
+                 MINIHOST_FIXTURE_DIR="${FIXTURE_DIR}"
+                 MINIHOST_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 
     target_link_libraries(MiniHostTests
         PRIVATE ${MINIHOST_LIBS}
