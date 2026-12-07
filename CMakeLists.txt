@@ -193,6 +193,12 @@ if(MINIHOST_BUILD_TESTS)
     set_tests_properties(gui_e2e     PROPERTIES TIMEOUT 600 LABELS gui RUN_SERIAL TRUE)
     set_tests_properties(app_smoke   PROPERTIES TIMEOUT 120 LABELS smoke RUN_SERIAL TRUE DEPENDS gui_e2e)
 
+    # Under AddressSanitizer, only the unit suite checks for leaks. The integration suite loads
+    # third-party plugins, which leak at exit in code LeakSanitizer can't attribute: plugin
+    # modules already unloaded, and JUCE's LV2 host, which never frees lilv's scale points.
+    # The unit suite loads no plugins, so every leak it reports is MiniHost's.
+    set_tests_properties(integration PROPERTIES ENVIRONMENT_MODIFICATION "ASAN_OPTIONS=string_append::detect_leaks=0")
+
     #==========================================================================
     # Static checks, as tests labelled "static": clang-tidy with the checks in
     # .clang-tidy, cppcheck and codespell. clang-tidy reads the compile commands of a

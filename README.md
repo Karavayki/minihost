@@ -288,6 +288,8 @@ says what each one checks.
 The `asan` and `coverage` presets set `MINIHOST_KNOWN_GOOD_PLUGINS_ONLY`, so the integration
 tests that would try every installed plugin try only the few they prefer. Those checks are
 about MiniHost's code, and a third-party plugin's own crash or leak would fail them.
+Under `asan`, only the unit suite checks for leaks: it loads no plugins, so any leak it finds
+is MiniHost's, while plugins leak at exit in ways LeakSanitizer can't attribute.
 
 ## Code
 
