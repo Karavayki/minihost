@@ -4,7 +4,7 @@ Status: all three phases are built, and released as v2.0.0.
 
 ## Goal
 
-A switch in MiniHost between the current **Simple** sequencer (8 steps) and a **Pattern**
+A switch in MiniHost between the **Simple** sequencer (8 steps then, 16 since) and a **Pattern**
 sequencer inspired by popular hardware sequencers, on **one track** driving the one synth.
 Switching keeps both sequencers' data, so you can go back and forth.
 
@@ -61,7 +61,7 @@ Data and timing are kept apart, and both are tested on their own:
 
 - **Data** (plain structs, no JUCE audio types): `Trig` holds note, velocity, length,
   nudge, condition and retrig. `Pattern` holds trigs, length, speed, change length, swing,
-  chance and tempo. `Bank` and `Project` hold the 96 patterns and the chain. These
+  chance and tempo. `Project` holds the 96 patterns, in six banks, and the chain. These
   serialise to and from the session file and are copied for undo, paste and temporary save.
 - **Engine** (audio thread): `PatternPlayer` turns the current `Pattern` into MIDI for one
   block. It handles nudge, swing, retrigs, conditions, fill and pattern changes at the
@@ -69,8 +69,9 @@ Data and timing are kept apart, and both are tested on their own:
   edit, so the audio thread never waits.
 - **Conditions** are small pure functions of the play state (pass count, previous result,
   fill, random), so each can be unit-tested in isolation.
-- **Sequencer interface:** the existing `StepSequencer` and the new `PatternPlayer` both
-  implement it. The Simple / Pattern switch picks which one feeds the synth. MIDI clock,
+- **Sequencer interface:** `NotePlayer`, which `SimplePlayer` and `PatternPlayer`
+  implement. `StepSequencer`, the sequencer node, owns one of each, and the Simple /
+  Pattern switch picks which one feeds the synth. MIDI clock,
   the play head and the GUI don't care which one is active.
 - **GUI:** a 16-step grid with page buttons and the playhead, a step inspector, pattern,
   bank and chain controls, and the Simple / Pattern switch.
