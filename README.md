@@ -285,6 +285,10 @@ They need `clang`, `clang-tidy`, `cppcheck`, `codespell` and `gcovr`, and for
 RealtimeSanitizer `libclang-rt-21-dev`. [docs/coding-standards.md](docs/coding-standards.md)
 says what each one checks.
 
+The `asan` and `coverage` presets set `MINIHOST_KNOWN_GOOD_PLUGINS_ONLY`, so the integration
+tests that would try every installed plugin try only the few they prefer. Those checks are
+about MiniHost's code, and a third-party plugin's own crash or leak would fail them.
+
 ## Code
 
 | Path | What it does |

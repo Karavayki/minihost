@@ -117,4 +117,17 @@ namespace testutil
         const static juce::StringArray names { "ZamDelay", "ZamVerb", "ZamCompX2", "ZaMaximX2" };
         return names;
     }
+
+    // Set by the sanitizer and coverage test presets: tests that would try every installed
+    // plugin use only the preferred ones, so a third-party plugin's own crash or leak doesn't
+    // fail a run that checks MiniHost's code
+    inline bool knownGoodPluginsOnly()
+    {
+        return juce::SystemStats::getEnvironmentVariable ("MINIHOST_KNOWN_GOOD_PLUGINS_ONLY", "").isNotEmpty();
+    }
+
+    inline bool isKnownGood (const juce::PluginDescription& d)
+    {
+        return preferredSynths().contains (d.name) || preferredEffects().contains (d.name);
+    }
 }

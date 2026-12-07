@@ -302,8 +302,14 @@ private:
         const auto synth = testutil::pickPlugin (engine.knownPlugins, true, testutil::preferredSynths());
         int tested = 0;
 
+        if (testutil::knownGoodPluginsOnly())
+            logMessage ("    MINIHOST_KNOWN_GOOD_PLUGINS_ONLY is set: only the preferred synths and effects");
+
         for (auto& d : engine.knownPlugins.getTypes())
         {
+            if (testutil::knownGoodPluginsOnly() && ! testutil::isKnownGood (d))
+                continue;
+
             const int slot = d.isInstrument ? 0 : 1;
             mlog::setActivity ("integration test: " + d.name);
 

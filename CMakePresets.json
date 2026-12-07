@@ -98,6 +98,7 @@
       "environment": {
         "DEBUGINFOD_URLS": "",
         "ASAN_OPTIONS": "detect_leaks=1",
+        "MINIHOST_KNOWN_GOOD_PLUGINS_ONLY": "1",
         "UBSAN_OPTIONS": "print_stacktrace=1"
       }
     },
@@ -128,7 +129,8 @@
       "displayName": "The unit and integration tests, counting the lines they run",
       "inherits": "release",
       "configurePreset": "coverage",
-      "filter": { "include": { "label": "^(unit|integration)$" } }
+      "filter": { "include": { "label": "^(unit|integration)$" } },
+      "environment": { "MINIHOST_KNOWN_GOOD_PLUGINS_ONLY": "1" }
     }
   ],
   "workflowPresets": [
