@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Tempo.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "Pattern.h"
 
@@ -25,7 +26,7 @@ public:
         updateText(); // the box was filled in before the text format above was set
     }
 
-    static constexpr double lowest = 20.0, highest = 300.0;
+    static constexpr double lowest = tempo::slowest, highest = tempo::fastest;
 
     std::function<double()> currentTempo = [] { return 120.0; }; // where + starts from Same
 

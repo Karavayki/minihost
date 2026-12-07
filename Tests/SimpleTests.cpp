@@ -198,6 +198,13 @@ private:
             expect (repaired->steps[1] == simple::Step { .note = 84, .velocity = 127, .gateLength = simple::shortestGate }, "step 2");
         }
 
+        beginTest ("a gate length that isn't a number becomes the default");
+        const auto notANumber = parseXML ("<MiniHostSession gate='nan'><SimpleSequence><Step gateLength='nan'/></SimpleSequence>"
+                                          "</MiniHostSession>");
+        expectEquals (simple::readSession (*notANumber)->steps[0].gateLength, simple::Step {}.gateLength, "new format");
+        const auto olderNotANumber = parseXML ("<MiniHostSession gate='inf'><Steps><Step on='1'/></Steps></MiniHostSession>");
+        expectEquals (simple::readSession (*olderNotANumber)->steps[0].gateLength, simple::Step {}.gateLength, "older format");
+
         beginTest ("an older session's eight steps open with its one gate length, and its off steps as rests");
         const auto older = parseXML ("<MiniHostSession gate='0.3'><Steps><Step on='1' note='61' velocity='45'/>"
                                      "<Step on='0' note='50' velocity='80'/></Steps></MiniHostSession>");

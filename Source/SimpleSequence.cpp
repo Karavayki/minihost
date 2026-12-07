@@ -1,4 +1,5 @@
 #include "SimpleSequence.h"
+#include "SessionValues.h"
 #include <algorithm>
 #include <span>
 
@@ -24,7 +25,7 @@ namespace simple
         {
             return { .note       = notes::snap (e.getIntAttribute ("note", 60), notes::Scale::chromatic), // into C0..C5, sharps kept
                      .velocity   = jlimit (1, 127, e.getIntAttribute ("velocity", 100)),
-                     .gateLength = jlimit (shortestGate, longestGate, e.getDoubleAttribute ("gateLength", defaultGateLength)),
+                     .gateLength = saved::readNumber (e, "gateLength", defaultGateLength, shortestGate, longestGate),
                      .gate       = e.getBoolAttribute ("gate", true),
                      .active     = e.getBoolAttribute ("active", true),
                      .slide      = e.getBoolAttribute ("slide", false) };
@@ -172,7 +173,7 @@ namespace simple
         // length for all of them. It becomes every step's gate length.
         if (const auto* xml = session.getChildByName ("Steps"))
         {
-            const double gateLength = jlimit (shortestGate, longestGate, session.getDoubleAttribute ("gate", Step {}.gateLength));
+            const double gateLength = saved::readNumber (session, "gate", Step {}.gateLength, shortestGate, longestGate);
             for (auto& step : s.steps)
                 step.gateLength = gateLength;
 

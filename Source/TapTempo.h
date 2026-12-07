@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Tempo.h"
 #include <juce_core/juce_core.h>
 #include <optional>
 #include <vector>
@@ -27,7 +28,7 @@ public:
             return std::nullopt;
 
         const double averageMs = (taps.back() - taps.front()) / (double) (taps.size() - 1);
-        return juce::jlimit (20.0, 300.0, 60000.0 / averageMs);
+        return juce::jlimit (tempo::slowest, tempo::fastest, 60000.0 / averageMs);
     }
 
     int tapsSoFar() const { return (int) taps.size(); }

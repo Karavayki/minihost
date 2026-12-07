@@ -619,6 +619,18 @@ public:
             }
         }
 
+        beginTest ("a session's tempo and click volume are brought into range, and NaN becomes the default");
+        for (const auto& [text, bpm] : { std::pair { "nan", 120.0 }, std::pair { "inf", 120.0 },
+                                         std::pair { "1000", 300.0 }, std::pair { "0", 20.0 } })
+        {
+            const auto dir = testutil::freshDir ("engine-damaged-tempo");
+            dir.getChildFile ("session.xml").replaceWithText ("<MiniHostSession bpm='" + String (text) + "' clickVolume='nan'/>");
+            HostEngine engine (offline (dir));
+            engine.restoreSession();
+            expectEquals (engine.sequencer().bpm.load(), bpm, "bpm='" + String (text) + "'");
+            expectEquals (engine.metronome().volume.load(), 0.5f, "click volume");
+        }
+
         beginTest ("notes outside C0 to C5 in an old session are pulled into range");
         {
             const auto dir = testutil::freshDir ("engine-old-range");

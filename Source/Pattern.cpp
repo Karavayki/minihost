@@ -1,5 +1,7 @@
 #include "Pattern.h"
 #include "Notes.h"
+#include "SessionValues.h"
+#include "Tempo.h"
 #include <algorithm>
 
 using namespace juce;
@@ -135,13 +137,21 @@ namespace pattern
             }
         }
 
+        // A note or retrig length: any negative number is infinite, the rest within the GUI's choices
+        double readLength (const XmlElement& e, StringRef name)
+        {
+            if (const double value = e.getDoubleAttribute (name, 1.0); std::isfinite (value) && value < 0.0)
+                return infinite;
+            return saved::readNumber (e, name, 1.0, shortestLength, longestLength);
+        }
+
         Trig readTrig (const XmlElement& e)
         {
             Trig t;
             t.on = true;
             t.note = jlimit (0, 127, e.getIntAttribute ("note", 60));
             t.velocity = jlimit (1, 127, e.getIntAttribute ("vel", 100));
-            t.length = e.getDoubleAttribute ("len", 1.0);
+            t.length = readLength (e, "len");
             t.nudge = jlimit (-maxNudge, maxNudge, e.getIntAttribute ("nudge"));
             t.condition.type = (Condition) jlimit (0, (int) Condition::ratio, e.getIntAttribute ("cond"));
             t.condition.percent = jlimit (1, 99, e.getIntAttribute ("pct", 50));
@@ -149,7 +159,7 @@ namespace pattern
             t.condition.a = jlimit (1, t.condition.b, e.getIntAttribute ("a", 1));
             t.retrig.on = e.getBoolAttribute ("rtOn");
             t.retrig.rateIndex = jlimit (0, numRetrigRates - 1, e.getIntAttribute ("rtRate", 9));
-            t.retrig.length = e.getDoubleAttribute ("rtLen", 1.0);
+            t.retrig.length = readLength (e, "rtLen");
             t.retrig.fade = jlimit (-128, 127, e.getIntAttribute ("rtFade"));
             return t;
         }
@@ -211,7 +221,7 @@ namespace pattern
             p.length = jlimit (1, maxSteps, patternXml->getIntAttribute ("length", 16));
             p.speedIndex = jlimit (0, numSpeeds - 1, patternXml->getIntAttribute ("speed", normalSpeed));
             p.changeLength = jlimit (0, 1024, patternXml->getIntAttribute ("change"));
-            p.bpm = jlimit (0.0, 300.0, patternXml->getDoubleAttribute ("bpm"));
+            p.bpm = saved::readNumber (*patternXml, "bpm", 0.0, 0.0, tempo::fastest);
             p.swing = jlimit (50, 80, patternXml->getIntAttribute ("swing", 50));
             p.chance = jlimit (0, 100, patternXml->getIntAttribute ("chance", 100));
 

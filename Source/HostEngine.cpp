@@ -1,6 +1,8 @@
 #include "HostEngine.h"
 #include "ToolWindow.h"
 #include "Log.h"
+#include "SessionValues.h"
+#include "Tempo.h"
 #include <algorithm>
 
 using namespace juce;
@@ -855,7 +857,7 @@ void HostEngine::restoreSession()
     }
 
     auto& seq = sequencer();
-    seq.bpm = xml->getDoubleAttribute ("bpm", 120.0);
+    seq.bpm = saved::readNumber (*xml, "bpm", tempo::standard, tempo::slowest, tempo::fastest);
     seq.midiChannel = xml->getIntAttribute ("channel", 1);
     seq.scale = (int) notes::scaleFromInt (xml->getIntAttribute ("scale"));
     seq.quantizeRecording = xml->getBoolAttribute ("quantizeRecording");
@@ -864,7 +866,7 @@ void HostEngine::restoreSession()
     timeline->countIn = xml->getBoolAttribute ("countIn");
     timeline->beatsPerBar = jlimit (1, 16, xml->getIntAttribute ("beatsPerBar", 4));
     click->enabled = xml->getBoolAttribute ("click");
-    click->volume = (float) jlimit (0.0, 1.0, xml->getDoubleAttribute ("clickVolume", 0.5));
+    click->volume = (float) saved::readNumber (*xml, "clickVolume", 0.5, 0.0, 1.0);
     seq.programChangeChannel = jlimit (StepSequencer::programChangeOff, 16,
                                        xml->getIntAttribute ("programChangeChannel", StepSequencer::programChangeAnyChannel));
     seq.mode = (int) (xml->getStringAttribute ("mode") == "pattern" ? StepSequencer::Mode::pattern : StepSequencer::Mode::simple);

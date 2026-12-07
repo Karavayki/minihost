@@ -303,6 +303,8 @@ is MiniHost's, while plugins leak at exit in ways LeakSanitizer can't attribute.
 | `Source/PatternPlayer.*` | Plays patterns on the audio thread, timed to the sample |
 | `Source/PatternView.*` | The Pattern sequencer's screen |
 | `Source/PatternEditor.*` | Copy, paste, clear, temp save and reload for patterns, with undo by repeating |
+| `Source/Tempo.h` | The tempo range, 20 to 300 BPM, used everywhere |
+| `Source/SessionValues.h` | Reads numbers from a saved session safely: out of range is clamped, not a number gives the default |
 | `Source/TempoSlider.h` | The tempo control: decimals typed in, whole BPM steps, "Same" for a pattern |
 | `Source/NotePlayer.h` | The interface both sequencers implement |
 | `Source/SnapshotSlot.h` | Hands edits over to the audio thread without locks |

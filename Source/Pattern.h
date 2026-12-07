@@ -17,6 +17,7 @@ namespace pattern
     constexpr int maxChainLength = 64;
     constexpr int maxNudge = 23;            // micro-timing in 1/24ths of a step
     constexpr double infinite = -1.0;       // a note or retrig length that lasts until the next note
+    constexpr double shortestLength = 0.125, longestLength = 128.0; // finite note and retrig lengths, in steps
 
     //==============================================================================
     // Trig conditions decide whether a trig plays.

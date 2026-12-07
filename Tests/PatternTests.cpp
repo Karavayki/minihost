@@ -113,6 +113,7 @@ public:
         retrigRates();
         longerPatternCopiesPages();
         projectSurvivesSaving();
+        damagedProjectIsRepaired();
         changesAreDescribed();
         snapshotSlotHandsOver();
         snapshotSlotAcrossThreads();
@@ -223,6 +224,26 @@ private:
         expect (loaded.patterns[40] == project.patterns[40], "pattern 40");
         expect (loaded.patterns[0] == Pattern(), "untouched pattern");
         expect (loaded.chain == project.chain, "chain");
+    }
+
+    void damagedProjectIsRepaired()
+    {
+        beginTest ("lengths and tempos in a damaged project are brought into range, and NaN becomes the default");
+        const auto xml = parseXML ("<Patterns><Pattern index='0' bpm='nan'>"
+                                   "<Trig step='0' len='1e300' rtOn='1' rtLen='nan'/>"
+                                   "<Trig step='1' len='0.001' rtOn='1' rtLen='inf'/>"
+                                   "<Trig step='2' len='-1' rtOn='1' rtLen='-7'/>"
+                                   "</Pattern></Patterns>");
+        Project loaded;
+        loaded.fromXml (*xml);
+        const auto& p = loaded.patterns[0];
+        expectEquals (p.bpm, 0.0, "a NaN tempo is Same");
+        expectEquals (p.trigs[0].length, 128.0, "a huge length is the longest");
+        expectEquals (p.trigs[0].retrig.length, 1.0, "a NaN retrig length is the default");
+        expectEquals (p.trigs[1].length, 0.125, "a tiny length is the shortest");
+        expectEquals (p.trigs[1].retrig.length, 1.0, "an infinite number is the default");
+        expectEquals (p.trigs[2].length, infinite, "-1 means infinite");
+        expectEquals (p.trigs[2].retrig.length, infinite, "any negative length means infinite");
     }
 
     void changesAreDescribed()
