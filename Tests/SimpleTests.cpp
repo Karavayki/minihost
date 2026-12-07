@@ -238,6 +238,7 @@ public:
         gateLengthPerStep();
         slides();
         stepLengths();
+        stepLengthChangeStaysOnTheBeat();
         jumps();
         noStuckNotes();
         clockAndPlayheadIgnoreTheStepOrder();
@@ -330,6 +331,34 @@ private:
                          { on (0, 60), off (length / 2, 60), on (length, 61), off (length + length / 2, 61) },
                          simple::resolutionName (resolution));
         }
+    }
+
+    void stepLengthChangeStaysOnTheBeat()
+    {
+        beginTest ("changing the step length while playing moves the next step onto the new length's grid");
+        StepSequencer seq;
+        play (seq, steps (8));
+        auto quarters = steps (8);
+        quarters.resolution = simple::Resolution::quarter;
+
+        int64 done = 0;
+        const auto ons = only (Event::on, render (seq, 57000, [&]
+        {
+            if (done == 9000)
+                seq.simplePlayer().setSequence (quarters); // half-way through step 2
+            done += 500;
+            return 500;
+        }));
+
+        std::vector<int64> at;
+        StringArray got;
+        for (const auto& e : ons)
+        {
+            at.push_back (e.position);
+            got.add (String (e.position));
+        }
+        expect (at == std::vector<int64> { 0, 6000, 24000, 48000 },
+                "sixteenths at 0 and 6000, then quarter notes on the beat; got " + got.joinIntoString (" "));
     }
 
     void jumps()

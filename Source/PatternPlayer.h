@@ -4,6 +4,7 @@
 #include "Pattern.h"
 #include "SnapshotSlot.h"
 #include "Notes.h"
+#include "Tempo.h"
 #include <juce_core/juce_core.h>
 
 // Plays the Pattern sequencer: one track of up to 64 steps, with per-trig note,
@@ -16,7 +17,9 @@
 class PatternPlayer final : public NotePlayer
 {
 public:
-    // tempo and scale are the sequencer node's; a pattern with its own tempo sets it
+    // tempo and scale are the sequencer node's. A pattern with its own tempo sets it when
+    // the pattern starts; like any tempo change, it applies from the next block, so the
+    // MIDI clock and the play head change with it.
     PatternPlayer (std::atomic<double>& tempo, const std::atomic<int>& scale, std::atomic<juce::uint64>& notesSent);
 
     //==============================================================================
@@ -39,7 +42,7 @@ public:
     //==============================================================================
     void prepare (double sampleRate) override;
     void start() override;
-    void render (juce::MidiBuffer&, int numSamples, int channel) override;
+    void render (juce::MidiBuffer&, int numSamples, double bpm, int channel) override;
     void stop (juce::MidiBuffer&, int channel) override;
     int getCurrentStep() const override { return currentStep.load(); }
 
@@ -79,6 +82,7 @@ private:
     const pattern::Project* playing = nullptr; // the copy used for this block
 
     double sampleRate = 44100.0;
+    double blockTempo = tempo::standard; // the tempo of the block being rendered
     juce::Random random;
 
     // Position. Sample counts are since Play was pressed; steps are since the

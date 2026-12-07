@@ -4,6 +4,7 @@
 #include "StepSequencer.h"
 #include "Timeline.h"
 #include "Realtime.h"
+#include "Tempo.h"
 
 // MiniHost's timeline, and the play head every plugin sees: tempo, 4/4 time, the
 // position in beats and whether MiniHost is playing. Tempo-synced plugins (delays,
@@ -15,6 +16,9 @@
 //
 // advance() runs on the audio thread at the start of each block, before the graph;
 // plugins and the other nodes read the position on that same thread while it renders.
+// It latches Play and the tempo for the block, and the sequencer node uses the latched
+// values. Beats are counted block by block at each block's tempo, so a tempo change
+// keeps the beats already played.
 class Transport final : public juce::AudioPlayHead,
                         public Timeline
 {
@@ -33,20 +37,29 @@ public:
     void advance (int numSamples) MINIHOST_NONBLOCKING
     {
         const bool shouldRun = sequencer.playing.load();
-        bpm = juce::jlimit (20.0, 300.0, sequencer.bpm.load());
+        const double previousBeatsPerSample = beatsPerSample();
+        bpm = tempo::clamp (sequencer.bpm.load());
 
         if (shouldRun && ! running)
+        {
             position = countIn.load() && sequencer.recording.load() ? -barLength() : 0;
+            beats = beatsAtSample (position);
+        }
         else if (running)
+        {
             position += blockLength;
+            // The count-in is a bar of samples, so it ends on beat 0 even if the tempo changes
+            beats = position < 0 ? beatsAtSample (position) : beats + blockLength * previousBeatsPerSample;
+        }
 
         running = shouldRun;
         blockLength = numSamples;
         countingIn = running && position < 0;
     }
 
-    bool isRunning() const                    { return running; }      // playing, or counting in
-    double beatsAtBlockStart() const          { return (double) position / sampleRate * bpm / 60.0; }
+    bool isRunning() const override           { return running; }      // playing, or counting in
+    double getTempo() const override          { return bpm; }
+    double beatsAtBlockStart() const          { return beats; }
     double beatsPerSample() const             { return bpm / 60.0 / sampleRate; }
 
     int samplesBeforeStart (int numSamples) const override
@@ -57,7 +70,6 @@ public:
     juce::Optional<PositionInfo> getPosition() const override
     {
         const auto seconds = (double) position / sampleRate;
-        const auto beats = seconds * bpm / 60.0;
         const bool playing = running && position >= 0;
         const int perBar = juce::jlimit (1, 16, beatsPerBar.load());
 
@@ -76,6 +88,8 @@ public:
     }
 
 private:
+    double beatsAtSample (juce::int64 sample) const { return (double) sample * beatsPerSample(); }
+
     juce::int64 barLength() const
     {
         return (juce::int64) std::round (juce::jlimit (1, 16, beatsPerBar.load()) * 60.0 / bpm * sampleRate);
@@ -84,6 +98,7 @@ private:
     const StepSequencer& sequencer;
     double sampleRate = 44100.0, bpm = 120.0;
     juce::int64 position = 0; // samples since playback started; negative during a count-in
+    double beats = 0.0;       // beats since playback started, at the start of this block
     int blockLength = 0;
     bool running = false;
 };

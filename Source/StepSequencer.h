@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "BeatGrid.h"
 #include "Notes.h"
 #include "NotePlayer.h"
 #include "PatternPlayer.h"
@@ -18,7 +19,8 @@
 // It has two sequencers, switched by `mode`:
 //  - Simple: up to 16 steps in two rows of 8 (SimplePlayer);
 //  - Pattern: banks of patterns, played singly or in chains (PatternPlayer).
-// Whichever is active, this node sends MIDI clock and handles Play and Stop.
+// Whichever is active, this node sends MIDI clock and handles Play and Stop. A switch
+// from one to the other while playing happens on the next beat.
 //
 // Live notes, from MIDI inputs (the graph routes them here) and the computer keyboard,
 // pass through it to the synth, and are recorded into the pattern while recording.
@@ -85,6 +87,7 @@ public:
     {
         sampleRate = newSampleRate > 0 ? newSampleRate : 44100.0;
         keyboard.clear();
+        grid.prepare (sampleRate);
         simple.prepare (sampleRate);
         patterns.prepare (sampleRate);
     }
@@ -114,7 +117,12 @@ public:
         midi.clear();
         midi.addEvents (live, 0, numSamples, 0);
 
-        if (! playing.load())
+        // Play and the tempo hold for the whole block. With a transport they are the ones it
+        // latched, so the play head, the count-in and the steps agree.
+        const bool run = timeline != nullptr ? timeline->isRunning() : playing.load();
+        const double blockTempo = timeline != nullptr ? timeline->getTempo() : tempo::clamp (bpm.load());
+
+        if (! run)
         {
             if (wasPlaying)
             {
@@ -139,40 +147,53 @@ public:
 
             wasPlaying = true;
             activeMode = wanted;
-            clockPosition = 0.0;
-            nextClockAt = 0.0;
+            grid.start();
+            nextTick = 0;
             player().start();
             if (clock)
                 midi.addEvent (juce::MidiMessage::midiStart(), startAt);
         }
-        else if (wanted != activeMode)
+
+        const int played = numSamples - startAt;
+        grid.beginBlock (blockTempo);
+        const juce::int64 blockStart = grid.getBlockStart();
+
+        // A switch of sequencer waits for the next beat, so the new one starts on the grid
+        int switchAt = played;
+        if (wanted != activeMode)
         {
-            // Switching sequencers while playing: end the old one's note, start the new one from its first step
-            player().stop (midi, channel);
-            activeMode = wanted;
-            player().start();
+            const double nextBeat = std::ceil (grid.beatsAt (blockStart) - 1e-9);
+            switchAt = (int) juce::jlimit ((juce::int64) 0, (juce::int64) played, grid.sampleAt (nextBeat) - blockStart);
         }
 
         // Clock ticks first, so at any sample they come before the notes
-        const double samplesPerTick = sampleRate * 60.0 / juce::jlimit (20.0, 300.0, bpm.load()) / 24.0;
-        for (int i = startAt; i < numSamples; ++i, clockPosition += 1.0)
+        for (;;)
         {
-            if (clockPosition >= nextClockAt)
-            {
-                if (clock)
-                    midi.addEvent (juce::MidiMessage::midiClock(), i);
-                nextClockAt += samplesPerTick;
-            }
+            const auto at = juce::jmax ((juce::int64) 0, grid.sampleAt ((double) nextTick / ticksPerBeat) - blockStart);
+            if (at >= played)
+                break;
+            if (clock)
+                midi.addEvent (juce::MidiMessage::midiClock(), startAt + (int) at);
+            ++nextTick;
         }
 
-        const int played = numSamples - startAt;
-        rendered.clear();
-        player().render (rendered, played, channel);
-        midi.addEvents (rendered, 0, played, startAt);
+        renderPlayer (midi, startAt, switchAt, blockTempo, channel);
+        int activeFrom = 0; // where in the played part the active player took over
+        if (switchAt < played)
+        {
+            rendered.clear();
+            player().stop (rendered, channel);
+            midi.addEvents (rendered, 0, -1, startAt + switchAt);
+            activeMode = wanted;
+            player().start();
+            renderPlayer (midi, startAt + switchAt, played - switchAt, blockTempo, channel);
+            activeFrom = switchAt;
+        }
+        grid.endBlock (played);
         currentStep = player().getCurrentStep();
 
         if (recording.load() && activeMode == Mode::pattern)
-            record (startAt, played);
+            record (startAt + activeFrom, played - activeFrom);
     }
 
     //==============================================================================
@@ -192,6 +213,18 @@ public:
     void setStateInformation (const void*, int) override      {}
 
 private:
+    static constexpr double ticksPerBeat = 24.0; // MIDI clock
+
+    // Adds the active player's notes for `length` samples from `offset` in the block
+    void renderPlayer (juce::MidiBuffer& midi, int offset, int length, double blockTempo, int channel)
+    {
+        if (length <= 0)
+            return;
+        rendered.clear();
+        player().render (rendered, length, blockTempo, channel);
+        midi.addEvents (rendered, 0, length, offset);
+    }
+
     // Hands this block's live notes to the recorder, with where in the pattern each fell
     void record (int startAt, int played)
     {
@@ -268,11 +301,12 @@ private:
     juce::MidiBuffer live, rendered, kept; // reused every block, so the audio thread doesn't allocate
     const Timeline* timeline = nullptr;
 
-    SimplePlayer simple { bpm, scale, notesSent };
+    SimplePlayer simple { scale, notesSent };
     PatternPlayer patterns { bpm, scale, notesSent };
     Mode activeMode = Mode::simple;
     double sampleRate = 44100.0;
-    double clockPosition = 0.0, nextClockAt = 0.0;
+    BeatGrid grid;            // beats since Play, for the clock and the switch between sequencers
+    juce::int64 nextTick = 0; // the next MIDI clock tick, counted from Play
     bool wasPlaying = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StepSequencer)

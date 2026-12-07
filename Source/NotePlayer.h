@@ -16,8 +16,8 @@ public:
     // Play from the beginning; the first step lands on the first sample of the next block
     virtual void start() = 0;
 
-    // Adds this block's note-on and note-off events
-    virtual void render (juce::MidiBuffer&, int numSamples, int channel) = 0;
+    // Adds this block's note-on and note-off events, at the block's tempo
+    virtual void render (juce::MidiBuffer&, int numSamples, double bpm, int channel) = 0;
 
     // Ends any sounding note at sample 0
     virtual void stop (juce::MidiBuffer&, int channel) = 0;

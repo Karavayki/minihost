@@ -115,6 +115,9 @@ public:
         midiClockFollowsTransport();
         midiClockCanBeOff();
         countersCount();
+        tempoChangeKeepsStepsOnTheClock();
+        modeSwitchWaitsForTheBeat();
+        nothingPlaysBeforeTheTransportStarts();
     }
 
 private:
@@ -370,6 +373,95 @@ private:
         expectEquals ((int) seq.blocksProcessed.load(), 100);
         expectEquals ((int) seq.notesSent.load(), 4);
     }
+
+    // Every note-on falls on a clock tick that starts a sixteenth (ticks 0, 6, 12 and so on)
+    void expectNotesOnSixteenthTicks (const std::vector<Event>& events, const String& what)
+    {
+        const auto clocks = only (Event::clock, events);
+        const auto ons = only (Event::on, events);
+        expect (ons.size() > 4, what + ": enough notes to judge");
+        for (const auto& on : ons)
+        {
+            const auto tick = std::ranges::find_if (clocks, [&] (const Event& c) { return c.position == on.position; });
+            expect (tick != clocks.end() && (tick - clocks.begin()) % 6 == 0,
+                    what + ": the note at " + String (on.position) + " is on a sixteenth's tick");
+        }
+    }
+
+    void tempoChangeKeepsStepsOnTheClock()
+    {
+        beginTest ("a tempo change part-way through a step keeps the steps on the MIDI clock");
+        StepSequencer seq; setTestPattern (seq); seq.playing = true;
+        int64 done = 0;
+        const auto events = render (seq, 96000, [&]
+        {
+            if (done == 2000)
+                seq.bpm = 100.0; // two ticks into step 1
+            done += 500;
+            return 500;
+        });
+        expectNotesOnSixteenthTicks (events, "120 to 100 BPM");
+    }
+
+    void modeSwitchWaitsForTheBeat()
+    {
+        beginTest ("switching sequencers while playing hands over on the next beat");
+        StepSequencer seq; setTestPattern (seq);
+        pattern::Project project;
+        project.patterns[0].trigs[0].on = true;
+        project.patterns[0].trigs[0].note = 72;
+        seq.patternPlayer().setProject (project);
+        seq.playing = true;
+
+        int64 done = 0;
+        const auto events = render (seq, 72000, [&]
+        {
+            if (done == 7200)
+                seq.mode = (int) StepSequencer::Mode::pattern; // 0.3 of a beat in
+            done += 400;
+            return 400;
+        });
+
+        const auto ons = only (Event::on, events);
+        const auto first = std::ranges::find_if (ons, [] (const Event& e) { return e.note == 72; });
+        expect (first != ons.end(), "the Pattern sequencer plays");
+        if (first != ons.end())
+            expectEquals ((int) first->position, 24000, "its first step is on beat 2");
+        for (const auto& e : ons)
+            expect (e.note == 72 || e.position < 24000, "the Simple sequencer plays until then, and not after");
+    }
+
+    void nothingPlaysBeforeTheTransportStarts()
+    {
+        beginTest ("Play pressed between the transport and the sequencer waits for the count-in");
+        StepSequencer seq; setTestPattern (seq);
+        Transport transport (seq);
+        transport.setSampleRate (48000.0);
+        transport.countIn = true;
+        seq.setTimeline (&transport);
+        seq.prepareToPlay (48000.0, 512);
+
+        AudioBuffer<float> audio (2, 512);
+        auto midi = testutil::presizedMidiBuffer();
+        transport.advance (512); // stopped
+        seq.recording = true;
+        seq.playing = true;      // pressed now, as the graph starts this block
+        seq.processBlock (audio, midi);
+        expect (midi.isEmpty(), "no note and no MIDI Start in the block the transport saw as stopped");
+
+        int64 before = 512, firstNote = -1;
+        while (firstNote < 0 && before < 200000)
+        {
+            transport.advance (512);
+            midi.clear();
+            seq.processBlock (audio, midi);
+            for (const auto meta : midi)
+                if (meta.getMessage().isNoteOn() && firstNote < 0)
+                    firstNote = before + meta.samplePosition;
+            before += 512;
+        }
+        expectEquals ((int) firstNote, 512 + 96000, "the first note comes one bar (4 beats) after the count-in starts");
+    }
 };
 
 //==============================================================================
@@ -561,6 +653,23 @@ public:
         transport.advance (480);
         expectEquals (*transport.getPosition()->getBpm(), 87.0);
 
+        beginTest ("a tempo change keeps the beat count: the beats so far stay, and the new tempo counts on from there");
+        {
+            StepSequencer s2;
+            Transport t2 (s2);
+            t2.setSampleRate (48000.0);
+            s2.bpm = 120.0;
+            s2.playing = true;
+            for (int i = 0; i <= 100; ++i)
+                t2.advance (480); // 100 blocks played: 1 s, 2 beats
+            expectWithinAbsoluteError (*t2.getPosition()->getPpqPosition(), 2.0, 1e-9);
+            s2.bpm = 60.0;
+            t2.advance (480);     // the block from 2 beats played at 120 BPM
+            expectWithinAbsoluteError (*t2.getPosition()->getPpqPosition(), 2.0 + 480.0 / 24000.0, 1e-9);
+            t2.advance (480);     // and the next at 60
+            expectWithinAbsoluteError (*t2.getPosition()->getPpqPosition(), 2.0 + 480.0 / 24000.0 + 480.0 / 48000.0, 1e-9);
+        }
+
         beginTest ("stopping and playing again starts from 0");
         seq.playing = false;
         transport.advance (480);
@@ -657,7 +766,7 @@ public:
             seq.playing = true;
             const double rate = engine.getOptions().offlineSampleRate;
             const auto onePass = (int64) (v1session::steps.size() * rate * 60.0 / v1session::bpm / 4.0);
-            const auto ons = only (Event::on, render (seq, onePass, blocksOf (512), rate));
+            const auto ons = only (Event::on, render (seq, onePass, blocksOf (512, engine.transport()), rate));
 
             std::vector<v1session::Step> stepsOn;
             std::ranges::copy_if (v1session::steps, std::back_inserter (stepsOn),
@@ -732,7 +841,9 @@ public:
             seq.playing = true;
             const double rate = engine.getOptions().offlineSampleRate;
             const auto onePattern = (int64) std::ceil (pattern::Pattern().length * rate * 60.0 / v1session::bpm / 4.0);
-            expect (only (Event::on, render (seq, onePattern, blocksOf (512), rate)).empty(), "the Pattern sequencer plays nothing");
+            const auto events = render (seq, onePattern, blocksOf (512, engine.transport()), rate);
+            expect (! only (Event::clock, events).empty(), "the sequencer runs");
+            expect (only (Event::on, events).empty(), "the Pattern sequencer plays nothing");
         }
 
         beginTest ("a session saved by MiniHost 1.0.0 is saved again in the v2 format, which opens the same");

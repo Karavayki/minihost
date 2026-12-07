@@ -52,7 +52,7 @@ void PatternPlayer::prepare (double newSampleRate)
 
 double PatternPlayer::samplesPerStep (const Pattern& p) const
 {
-    return sampleRate * 60.0 / jlimit (20.0, 300.0, tempo.load()) / 4.0 / speeds[jlimit (0, numSpeeds - 1, p.speedIndex)];
+    return sampleRate * 60.0 / blockTempo / 4.0 / speeds[jlimit (0, numSpeeds - 1, p.speedIndex)];
 }
 
 double PatternPlayer::stepsAt (int64 sampleInPattern) const
@@ -128,8 +128,9 @@ int PatternPlayer::nextPattern (bool advanceChain)
     return active;
 }
 
-void PatternPlayer::render (MidiBuffer& midi, int numSamples, int channel)
+void PatternPlayer::render (MidiBuffer& midi, int numSamples, double bpm, int channel)
 {
+    blockTempo = tempo::clamp (bpm);
     playing = project.acquire();
     if (playing == nullptr || ! started)
         return;

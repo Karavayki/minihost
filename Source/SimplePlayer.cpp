@@ -2,8 +2,8 @@
 
 using namespace juce;
 
-SimplePlayer::SimplePlayer (const std::atomic<double>& t, const std::atomic<int>& s, std::atomic<uint64>& sent)
-    : tempo (t), scale (s), notesSent (sent)
+SimplePlayer::SimplePlayer (const std::atomic<int>& s, std::atomic<uint64>& sent)
+    : scale (s), notesSent (sent)
 {
     sequence.publish (std::make_unique<simple::Sequence>());
 }
@@ -13,45 +13,62 @@ void SimplePlayer::setSequence (const simple::Sequence& s)
     sequence.publish (std::make_unique<simple::Sequence> (s));
 }
 
-void SimplePlayer::prepare (double newSampleRate)
+void SimplePlayer::prepare (double sampleRate)
 {
-    sampleRate = newSampleRate;
+    grid.prepare (sampleRate);
 }
 
 void SimplePlayer::start()
 {
-    position = 0.0;
-    nextStepAt = 0.0;
+    grid.start();
+    stepBeat = nextStepBeat = noteOffBeat = 0.0;
+    nextStepAt = noteOffAt = 0;
+    stepStarted = false;
     playhead = {};
     soundingNote = -1;
     sliding = false;
 }
 
-void SimplePlayer::render (MidiBuffer& midi, int numSamples, int channel)
+void SimplePlayer::render (MidiBuffer& midi, int numSamples, double bpm, int channel)
 {
     playing = sequence.acquire();
-    const double samplesPerStep = sampleRate * 60.0 / jlimit (20.0, 300.0, tempo.load())
-                                / simple::stepsPerBeat (playing->resolution);
+    grid.beginBlock (bpm);
+    const double stepBeats = 1.0 / simple::stepsPerBeat (playing->resolution);
 
-    for (int i = 0; i < numSamples; ++i, position += 1.0)
+    // The tempo or the step length may have changed since the last block
+    if (stepStarted)
+        scheduleStepEnd (stepBeats);
+    noteOffAt = grid.sampleAt (noteOffBeat);
+
+    const int64 blockStart = grid.getBlockStart();
+    for (int i = 0; i < numSamples; ++i)
     {
-        if (position >= nextStepAt)
-        {
-            startStep (midi, i, channel, samplesPerStep);
-            nextStepAt += samplesPerStep;
-        }
+        const int64 sample = blockStart + i;
+        if (sample >= nextStepAt)
+            startStep (midi, i, channel, stepBeats);
 
-        if (soundingNote >= 0 && ! sliding && position >= noteOffAt)
+        if (soundingNote >= 0 && ! sliding && sample >= noteOffAt)
             endNote (midi, i, channel);
     }
+
+    grid.endBlock (numSamples);
+}
+
+void SimplePlayer::scheduleStepEnd (double stepBeats)
+{
+    nextStepBeat = BeatGrid::nextMultiple (stepBeat, stepBeats);
+    nextStepAt = grid.sampleAt (nextStepBeat);
 }
 
 // Moves the playhead on, then plays the step it lands on. A note held by a slide ends
 // just after the next note starts, so the two overlap and a mono synth glides; if the
 // next note has the same pitch, the held note carries on into it.
-void SimplePlayer::startStep (MidiBuffer& midi, int at, int channel, double samplesPerStep)
+void SimplePlayer::startStep (MidiBuffer& midi, int at, int channel, double stepBeats)
 {
     const auto& s = *playing;
+    stepBeat = nextStepBeat;
+    stepStarted = true;
+    scheduleStepEnd (stepBeats);
 
     if (const int jump = jumpTo.exchange (noJump); isPositiveAndBelow (jump, s.length))
         playhead = { .step = jump, .backwards = false };
@@ -83,7 +100,8 @@ void SimplePlayer::startStep (MidiBuffer& midi, int at, int channel, double samp
     }
 
     sliding = step.slide;
-    noteOffAt = position + samplesPerStep * jlimit (simple::shortestGate, simple::longestGate, step.gateLength);
+    noteOffBeat = stepBeat + (nextStepBeat - stepBeat) * jlimit (simple::shortestGate, simple::longestGate, step.gateLength);
+    noteOffAt = grid.sampleAt (noteOffBeat);
 }
 
 void SimplePlayer::endNote (MidiBuffer& midi, int at, int channel)

@@ -86,7 +86,7 @@ with no skips or slides.
 
 The button left of **Notes** switches between the **Simple sequencer** (16 steps) and
 the **Pattern sequencer**. Both keep their notes when you switch. If you switch while
-playing, the other sequencer starts from its first step. The Pattern sequencer plays one
+playing, the other sequencer takes over on the next beat, from its first step. The Pattern sequencer plays one
 track on the synth and sends it notes, velocities, note lengths and clock, nothing else.
 
 - **Patterns:** 96 of them, in banks **A** to **F** with **1** to **16** in each. Choosing a
@@ -171,8 +171,10 @@ The **BPM** box takes one decimal place, such as 92.5, typed in; - and + step by
 Plugins get the tempo, the time signature (Beats per bar over 4), the position in beats
 and bars, and whether MiniHost is playing, so tempo-synced delays, LFOs and arpeggiators
 follow the BPM control. Beat 1 is where step 1 starts. The synth also receives MIDI
-Start, Stop and Clock (24 ticks per beat), timed to the sample like the notes. When a
-pattern sets its own tempo, the BPM control changes with it.
+Start, Stop and Clock (24 ticks per beat), timed to the sample like the notes. A tempo
+change takes effect at the start of the next audio block, for the steps, the clock and the
+play head together, so they stay on the same beat. When a pattern sets its own tempo, the
+BPM control changes with it.
 
 ### Notes and scales
 
@@ -304,12 +306,13 @@ is MiniHost's, while plugins leak at exit in ways LeakSanitizer can't attribute.
 | `Source/PatternView.*` | The Pattern sequencer's screen |
 | `Source/PatternEditor.*` | Copy, paste, clear, temp save and reload for patterns, with undo by repeating |
 | `Source/Tempo.h` | The tempo range, 20 to 300 BPM, used everywhere |
+| `Source/BeatGrid.h` | Counts beats since Play, so the clock and the steps share one grid through tempo changes |
 | `Source/SessionValues.h` | Reads numbers from a saved session safely: out of range is clamped, not a number gives the default |
 | `Source/TempoSlider.h` | The tempo control: decimals typed in, whole BPM steps, "Same" for a pattern |
 | `Source/NotePlayer.h` | The interface both sequencers implement |
 | `Source/SnapshotSlot.h` | Hands edits over to the audio thread without locks |
 | `Source/Transport.h` | The play head plugins read: tempo, time signature, beat position, play state; owns the count-in |
-| `Source/Timeline.h` | What the sequencer asks the transport: how long until playback starts |
+| `Source/Timeline.h` | What the sequencer asks the transport: Play and the tempo for this block, and how long until playback starts |
 | `Source/Metronome.h` | The click, a graph node mixed into the output |
 | `Source/LiveRecorder.h` | Places notes played while recording, and hands them to the message thread without locks |
 | `Source/ComputerKeyboard.*` | Plays notes from the computer keyboard |

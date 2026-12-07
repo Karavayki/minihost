@@ -4,6 +4,7 @@
 // event with its position in samples from the start, for the sequencer unit tests.
 
 #include "StepSequencer.h"
+#include "Transport.h"
 #include "TestHelpers.h"
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <functional>
@@ -73,6 +74,13 @@ namespace capture
     }
 
     inline std::function<int()> blocksOf (int n) { return [n] { return n; }; }
+
+    // Blocks of n samples for a sequencer that follows a transport, as the engine's does:
+    // the transport advances before each block
+    inline std::function<int()> blocksOf (int n, Transport& transport)
+    {
+        return [n, &transport] { transport.advance (n); return n; };
+    }
 
     inline std::vector<Event> only (Event::Kind kind, const std::vector<Event>& events)
     {

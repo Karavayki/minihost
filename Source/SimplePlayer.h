@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BeatGrid.h"
 #include "NotePlayer.h"
 #include "SimpleSequence.h"
 #include "SnapshotSlot.h"
@@ -13,11 +14,14 @@
 // The GUI edits a simple::Sequence and publishes a copy with setSequence(); the audio
 // thread plays the newest copy from the next step on. One note sounds at a time,
 // except where a slide holds a note into the next one.
+//
+// Steps are timed in beats since Play, on a grid of the step length: a new step length
+// takes effect at once, and the step playing ends on the new length's next multiple.
 class SimplePlayer final : public NotePlayer
 {
 public:
-    // tempo, scale and notesSent are the sequencer node's
-    SimplePlayer (const std::atomic<double>& tempo, const std::atomic<int>& scale, std::atomic<juce::uint64>& notesSent);
+    // scale and notesSent are the sequencer node's
+    SimplePlayer (const std::atomic<int>& scale, std::atomic<juce::uint64>& notesSent);
 
     //==============================================================================
     // Message thread
@@ -32,7 +36,7 @@ public:
     //==============================================================================
     void prepare (double sampleRate) override;
     void start() override;
-    void render (juce::MidiBuffer&, int numSamples, int channel) override;
+    void render (juce::MidiBuffer&, int numSamples, double bpm, int channel) override;
     void stop (juce::MidiBuffer&, int channel) override;
     int getCurrentStep() const override { return playhead.step; }
 
@@ -40,21 +44,23 @@ public:
     void setRandomSeed (juce::int64 seed) { random.setSeed (seed); }
 
 private:
-    void startStep (juce::MidiBuffer&, int at, int channel, double samplesPerStep);
+    void startStep (juce::MidiBuffer&, int at, int channel, double stepBeats);
     void endNote (juce::MidiBuffer&, int at, int channel);
+    void scheduleStepEnd (double stepBeats);
 
-    const std::atomic<double>& tempo;
     const std::atomic<int>& scale;
     std::atomic<juce::uint64>& notesSent;
 
     SnapshotSlot<simple::Sequence> sequence;
     const simple::Sequence* playing = nullptr; // the copy used for this block
 
-    double sampleRate = 44100.0;
     juce::Random random;
 
-    // Sample counts since Play was pressed
-    double position = 0.0, nextStepAt = 0.0, noteOffAt = 0.0;
+    // Beats since Play, and the samples since Play they fall on
+    BeatGrid grid;
+    double stepBeat = 0.0, nextStepBeat = 0.0, noteOffBeat = 0.0;
+    juce::int64 nextStepAt = 0, noteOffAt = 0;
+    bool stepStarted = false; // false until the first step of a run starts
     simple::Playhead playhead;
 
     int soundingNote = -1;

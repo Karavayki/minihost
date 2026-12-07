@@ -58,7 +58,7 @@ namespace
             {
                 const int n = (int) jmin ((int64) nextBlock(), samples - done);
                 auto midi = testutil::presizedMidiBuffer();
-                player.render (midi, n, 1);
+                player.render (midi, n, tempo.load(), 1);
                 for (const auto meta : midi)
                 {
                     const auto m = meta.getMessage();
@@ -776,7 +776,7 @@ public:
             expect (sawNote && sawClock);
         }
 
-        beginTest ("switching mode while playing ends the old note and starts the other sequencer");
+        beginTest ("switching mode while playing ends the old note and starts the other sequencer on the next beat");
         {
             StepSequencer seq;
             seq.prepareToPlay (rate, 512);
@@ -789,19 +789,25 @@ public:
             AudioBuffer<float> audio (2, 512);
             auto midi = testutil::presizedMidiBuffer();
             seq.processBlock (audio, midi);
-            seq.mode = (int) StepSequencer::Mode::simple;
-            midi.clear();
-            seq.processBlock (audio, midi);
+            seq.mode = (int) StepSequencer::Mode::simple; // part-way through beat 1
 
-            bool endedPattern = false, startedSimple = false;
-            for (const auto meta : midi)
+            int64 endedPattern = -1, startedSimple = -1;
+            for (int64 blockStart = 512; blockStart < (int64) rate; blockStart += 512)
             {
-                const auto m = meta.getMessage();
-                endedPattern |= m.isNoteOff() && m.getNoteNumber() == 72;
-                startedSimple |= m.isNoteOn() && m.getNoteNumber() == simple::Sequence().steps[0].note;
+                midi.clear();
+                seq.processBlock (audio, midi);
+                for (const auto meta : midi)
+                {
+                    const auto m = meta.getMessage();
+                    if (m.isNoteOff() && m.getNoteNumber() == 72 && endedPattern < 0)
+                        endedPattern = blockStart + meta.samplePosition;
+                    if (m.isNoteOn() && m.getNoteNumber() == simple::Sequence().steps[0].note && startedSimple < 0)
+                        startedSimple = blockStart + meta.samplePosition;
+                }
             }
-            expect (endedPattern, "pattern note ended");
-            expect (startedSimple, "Simple step 1 played");
+            const auto beat = (int64) (rate / 2.0); // at 120 BPM
+            expectEquals ((int) endedPattern, (int) beat, "the pattern's note ends on beat 2");
+            expectEquals ((int) startedSimple, (int) beat, "and Simple step 1 starts there");
         }
 
         beginTest ("the session keeps the mode, the chosen pattern and the patterns");
