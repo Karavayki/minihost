@@ -93,6 +93,7 @@ private:
     double anchorSteps = 0.0;
     double anchorSamplesPerStep = 1.0;
     int active = 0;
+    int seenRequest = 0;               // requestedPattern as last read here
     bool started = false;
 
     // Monophonic: one note sounds at a time

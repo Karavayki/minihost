@@ -397,6 +397,19 @@ private:
             const auto ons = only (Event::on, render (seq, 2 * sixteenth, blocksOf (512)));
             expect (ons.size() == 2 && ons[0] == on (0, 63) && ons[1].note == 64, notesIn (ons));
         }
+
+        beginTest ("a step chosen just after Stop, before the audio thread has stopped, is still where Play starts");
+        {
+            StepSequencer seq;
+            play (seq, steps (8));
+            render (seq, 1000, blocksOf (500));
+            seq.playing = false;
+            seq.simplePlayer().jumpTo = 3; // chosen before the next block stops the sequencer
+            render (seq, 512, blocksOf (512));
+            seq.playing = true;
+            const auto ons = only (Event::on, render (seq, sixteenth, blocksOf (512)));
+            expect (ons.size() == 1 && ons[0] == on (0, 63), "Play starts on step 4: " + notesIn (ons));
+        }
     }
 
     void noStuckNotes()

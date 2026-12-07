@@ -115,6 +115,5 @@ void SimplePlayer::stop (MidiBuffer& midi, int channel)
 {
     if (soundingNote >= 0)
         endNote (midi, 0, channel);
-    playhead = {};
-    jumpTo = noJump;
+    playhead = {}; // jumpTo stays: a step chosen while stopping is where Play starts
 }

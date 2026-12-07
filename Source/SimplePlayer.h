@@ -29,7 +29,9 @@ public:
     void collectGarbage() { sequence.collect(); }
 
     // A step to play next, or noJump. While playing, the jump happens at the next step,
-    // so steps stay on the beat; while stopped, Play starts from it.
+    // so steps stay on the beat; while stopped, Play starts from it. The audio thread
+    // only takes it (an exchange), so a choice made as playback stops isn't lost; the
+    // message thread clears it when Stop is pressed.
     static constexpr int noJump = -1;
     std::atomic<int> jumpTo { noJump };
 

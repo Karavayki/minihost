@@ -126,10 +126,14 @@ public:
         {
             if (wasPlaying)
             {
-                player().stop (midi, channel);
-                midi.addEvent (juce::MidiMessage::allNotesOff (channel), 0);
+                // The sequencer's ends go first, so a live note at sample 0 isn't silenced by them
+                rendered.clear();
+                player().stop (rendered, channel);
+                rendered.addEvent (juce::MidiMessage::allNotesOff (channel), 0);
                 if (clock)
-                    midi.addEvent (juce::MidiMessage::midiStop(), 0);
+                    rendered.addEvent (juce::MidiMessage::midiStop(), 0);
+                rendered.addEvents (midi, 0, -1, 0);
+                midi.swapWith (rendered);
                 wasPlaying = false;
                 currentStep = -1;
                 recorder.forgetHeldNotes();

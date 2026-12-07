@@ -74,7 +74,7 @@ void PatternPlayer::start()
     started = true;
     chainPosition = -1;
 
-    int first = requestedPattern.load();
+    int first = seenRequest = requestedPattern.load();
     if (playing != nullptr && ! playing->chain.empty())
     {
         chainPosition = 0;
@@ -94,7 +94,10 @@ void PatternPlayer::activate (int patternIndex, int64 atSample)
     decidedPass.fill (-1);
 
     playingPattern = active;
-    requestedPattern = active;
+    // The request is now the pattern playing, unless the GUI has asked for another since
+    // it was read: then that one stays, and is taken at the next change point
+    int expected = seenRequest;
+    requestedPattern.compare_exchange_strong (expected, active);
     currentPass = 1;
 
     if (playing != nullptr)
@@ -109,7 +112,8 @@ void PatternPlayer::activate (int patternIndex, int64 atSample)
 int PatternPlayer::nextPattern (bool advanceChain)
 {
     // A pattern chosen in the GUI wins, and ends the chain
-    if (const int requested = requestedPattern.load(); requested != active)
+    const int requested = seenRequest = requestedPattern.load();
+    if (requested != active)
     {
         if (advanceChain)
             chainPosition = -1;

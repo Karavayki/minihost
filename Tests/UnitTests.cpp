@@ -103,6 +103,7 @@ public:
         noStuckNotes();
         fullGateEndsBeforeNextNote();
         stopEndsNotes();
+        liveNoteSurvivesStop();
         playStartsAtStepOne();
         tempoSetsStepLength();
         sampleRateIsRespected();
@@ -222,6 +223,29 @@ private:
         expect (! only (Event::allOff, events).empty(), "all-notes-off");
         expectEquals (seq.currentStep.load(), -1);
         expect (render (seq, 48000, blocksOf (512)).empty(), "silent while stopped");
+    }
+
+    void liveNoteSurvivesStop()
+    {
+        beginTest ("a live note played in the block that stops comes after the all-notes-off, so it sounds");
+        StepSequencer seq; setTestPattern (seq); seq.playing = true;
+        render (seq, 1000, blocksOf (500));
+        seq.playing = false;
+
+        AudioBuffer<float> audio (2, 512);
+        auto midi = testutil::presizedMidiBuffer();
+        midi.addEvent (MidiMessage::noteOn (1, 50, (uint8) 100), 0);
+        seq.processBlock (audio, midi);
+
+        int allOff = -1, liveOn = -1, index = 0;
+        for (const auto meta : midi)
+        {
+            const auto m = meta.getMessage();
+            if (m.isAllNotesOff()) allOff = index;
+            if (m.isNoteOn() && m.getNoteNumber() == 50) liveOn = index;
+            ++index;
+        }
+        expect (allOff >= 0 && liveOn > allOff, "all-notes-off at " + String (allOff) + ", live note-on at " + String (liveOn));
     }
 
     void playStartsAtStepOne()
