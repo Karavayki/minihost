@@ -8,6 +8,15 @@
 
 namespace testutil
 {
+    // A MIDI buffer with room for a block's events, so handing it to the audio thread never
+    // allocates there (RealtimeSanitizer checks this)
+    inline juce::MidiBuffer presizedMidiBuffer()
+    {
+        juce::MidiBuffer midi;
+        midi.ensureSize (4096);
+        return midi;
+    }
+
     // This run's output folder (set with --out)
     juce::File& outDir();
 

@@ -244,7 +244,7 @@ public:
                 seq.playing = true;
 
                 AudioBuffer<float> buffer (2, block);
-                MidiBuffer midi;
+                auto midi = testutil::presizedMidiBuffer();
                 int64 firstSoundAfterBeatOne = -1;
                 for (int64 at = 0; at < 2 * barSamples; at += block)
                 {
@@ -271,7 +271,7 @@ public:
             seq.playing = true;
 
             AudioBuffer<float> buffer (2, block);
-            MidiBuffer midi;
+            auto midi = testutil::presizedMidiBuffer();
             transport.advance (block);
             click.processBlock (buffer, midi);
             expectEquals (buffer.getMagnitude (0, block), 0.0f);
@@ -305,7 +305,7 @@ public:
             {
                 seq.playing = playing;
                 AudioBuffer<float> audio (2, block);
-                MidiBuffer midi;
+                auto midi = testutil::presizedMidiBuffer();
                 midi.addEvent (on (64), 100);
                 seq.processBlock (audio, midi);
                 bool found = false;
@@ -469,7 +469,7 @@ public:
             queue.push (MidiMessage::noteOff (1, 60), now - 5.0);
             queue.push (MidiMessage::noteOn (1, 62, (uint8) 90), now);
             queue.push (MidiMessage::noteOn (1, 64, (uint8) 80), now + 1.0); // a clock running ahead
-            MidiBuffer midi;
+            auto midi = testutil::presizedMidiBuffer();
             queue.popInto (midi, 512, rate, now);
             expect (placed (midi) == std::vector<std::pair<int, int>> { { 32, 60 }, { 272, 60 }, { 511, 62 }, { 511, 64 } },
                     describe (midi));
@@ -491,7 +491,7 @@ public:
                 queue.push (MidiMessage::noteOn (1, i % 128, (uint8) 100), 0.0);
             expectEquals ((int) queue.dropped.load(), 11, "the queue holds one note fewer than its capacity");
 
-            MidiBuffer midi;
+            auto midi = testutil::presizedMidiBuffer();
             queue.popInto (midi, 512, rate, 0.0);
             expectEquals (midi.getNumEvents(), KeyboardQueue::capacity - 1);
 
@@ -515,8 +515,7 @@ public:
 
             std::thread audio ([&]
             {
-                MidiBuffer midi;
-                midi.ensureSize (4096);
+                auto midi = testutil::presizedMidiBuffer();
                 auto take = [&]
                 {
                     midi.clear();

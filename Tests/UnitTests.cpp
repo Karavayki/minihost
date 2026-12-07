@@ -502,7 +502,7 @@ public:
         buffer.setSample (1, 5, std::numeric_limits<float>::infinity());
         buffer.setSample (1, 6, -std::numeric_limits<float>::infinity());
 
-        MidiBuffer midi;
+        auto midi = testutil::presizedMidiBuffer();
         guard.processBlock (buffer, midi);
 
         expectEquals ((int) guard.badSamples.load(), 3);

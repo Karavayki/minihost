@@ -57,7 +57,7 @@ namespace
             for (int64 done = 0; done < samples;)
             {
                 const int n = (int) jmin ((int64) nextBlock(), samples - done);
-                MidiBuffer midi;
+                auto midi = testutil::presizedMidiBuffer();
                 player.render (midi, n, 1);
                 for (const auto meta : midi)
                 {
@@ -705,7 +705,7 @@ private:
         rig.start();
         rig.run (stepSamples * 3);
         expectEquals (rig.player.getCurrentStep(), 2);
-        MidiBuffer midi;
+        auto midi = testutil::presizedMidiBuffer();
         rig.player.stop (midi, 1);
         expectEquals (midi.getNumEvents(), 1);
         expectEquals (rig.player.getCurrentStep(), -1);
@@ -744,7 +744,7 @@ public:
             seq.playing = true;
 
             AudioBuffer<float> audio (2, 512);
-            MidiBuffer midi;
+            auto midi = testutil::presizedMidiBuffer();
             seq.processBlock (audio, midi);
             bool sawNote = false, sawClock = false;
             for (const auto meta : midi)
@@ -766,7 +766,7 @@ public:
             seq.playing = true;
 
             AudioBuffer<float> audio (2, 512);
-            MidiBuffer midi;
+            auto midi = testutil::presizedMidiBuffer();
             seq.processBlock (audio, midi);
             seq.mode = (int) StepSequencer::Mode::simple;
             midi.clear();

@@ -4,6 +4,7 @@
 // event with its position in samples from the start, for the sequencer unit tests.
 
 #include "StepSequencer.h"
+#include "TestHelpers.h"
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <functional>
 #include <vector>
@@ -45,7 +46,7 @@ namespace capture
             buffer.setSize (2, n, false, false, true);
             buffer.clear();
             buffer.setSample (0, 0, 1.0f); // input the sequencer must throw away
-            juce::MidiBuffer midi;
+            auto midi = testutil::presizedMidiBuffer();
 
             seq.processBlock (buffer, midi);
 

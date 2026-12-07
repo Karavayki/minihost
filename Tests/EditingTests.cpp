@@ -49,7 +49,7 @@ namespace
     MidiBuffer process (StepSequencer& seq, const std::vector<std::pair<int, MidiMessage>>& in, int numSamples = 512)
     {
         AudioBuffer<float> audio (2, numSamples);
-        MidiBuffer midi;
+        auto midi = testutil::presizedMidiBuffer();
         for (const auto& [at, m] : in)
             midi.addEvent (m, at);
         seq.processBlock (audio, midi);
