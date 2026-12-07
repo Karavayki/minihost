@@ -446,6 +446,35 @@ public:
             expectEquals (t.note, 72, "Z plays C4 with +12");
         }
 
+        beginTest ("turning Keys off while a key is held ends its note");
+        {
+            StepSequencer seq;
+            seq.prepareToPlay (48000.0, block);
+            ComputerKeyboard keys (seq);
+            AudioBuffer<float> audio (2, block);
+            const auto renderBlocks = [&] (int count)
+            {
+                std::vector<MidiMessage> sent;
+                for (int i = 0; i < count; ++i)
+                {
+                    auto midi = testutil::presizedMidiBuffer();
+                    seq.processBlock (audio, midi);
+                    for (const auto meta : midi)
+                        sent.push_back (meta.getMessage());
+                }
+                return sent;
+            };
+
+            expect (keys.press ('z'));
+            const auto pressed = renderBlocks (4);
+            expect (std::ranges::any_of (pressed, [] (const MidiMessage& m) { return m.isNoteOn(); }), "the note started");
+
+            seq.keysEnabled = false; // as the Keys button does, before it releases the keys
+            keys.releaseAll();
+            const auto released = renderBlocks (4);
+            expect (std::ranges::any_of (released, [] (const MidiMessage& m) { return m.isNoteOff(); }), "the note ended");
+        }
+
         beginTest ("with Keys off nothing plays; releaseAll ends every held note");
         {
             HostEngine engine (offlineIn ("keys-off"));

@@ -107,10 +107,9 @@ public:
         // Live notes always reach the synth, playing or not
         live.clear();
         live.addEvents (midi, 0, numSamples, 0);
-        if (keysEnabled.load())
-            keyboard.popInto (live, numSamples, sampleRate, juce::Time::getMillisecondCounterHiRes());
-        else
-            keyboard.clear();
+        // Always drained: with Keys off nothing new is queued, but the note-offs that turning
+        // Keys off queues for held keys must still reach the synth
+        keyboard.popInto (live, numSamples, sampleRate, juce::Time::getMillisecondCounterHiRes());
         takeProgramChanges();
         midi.clear();
         midi.addEvents (live, 0, numSamples, 0);
