@@ -270,6 +270,7 @@ public:
         stepLengths();
         stepLengthChangeStaysOnTheBeat();
         constantTempoNeverSkipsAStep();
+        stepsAreExactAtEveryTempoRateAndBlockSize();
         velocityAndGateAreKeptInRange();
         tempoIsKeptInRange();
         jumps();
@@ -477,6 +478,50 @@ private:
                     break;
                 }
         }
+    }
+
+    // The R1 and R2 bugs came from where a step falls between two samples, which depends on
+    // the tempo, the sample rate and where the blocks happen to start. A few examples can't
+    // show that the whole class is gone, so this runs a grid of all three.
+    void stepsAreExactAtEveryTempoRateAndBlockSize()
+    {
+        beginTest ("every step is on its own sample across tempos, sample rates, buffer sizes and step lengths");
+        const double tempos[] = { 20.0, 37.5, 64.0, 90.0, 97.0, 113.0, 120.0, 133.0, 150.25, 199.0, 240.0, 300.0 };
+        const double rates[] = { 44100.0, 48000.0, 96000.0 };
+        const int blocks[] = { 37, 256, 512, 1000, 4096 };
+        using simple::Resolution;
+        int cases = 0, wrong = 0;
+
+        for (const auto resolution : { Resolution::quarter, Resolution::eighth, Resolution::sixteenth })
+            for (const double bpm : tempos)
+                for (const double rate : rates)
+                    for (const int block : blocks)
+                    {
+                        // About 12 seconds of music at most, so the slowest cases stay quick
+                        const int perBeat = simple::stepsPerBeat (resolution);
+                        const int numSteps = jmin (48, (int) (12.0 * bpm / 60.0 * perBeat));
+                        auto sequence = steps (16);
+                        sequence.resolution = resolution;
+                        StepSequencer seq;
+                        play (seq, sequence);
+                        seq.bpm = bpm;
+                        const auto ons = only (Event::on, render (seq, sampleOfBeat ((double) numSteps / perBeat, bpm, rate),
+                                                                  blocksOf (block), rate));
+                        ++cases;
+                        bool good = (int) ons.size() == numSteps;
+                        for (int n = 0; good && n < numSteps; ++n)
+                            good = ons[(size_t) n].position == sampleOfBeat ((double) n / perBeat, bpm, rate) && ons[(size_t) n].note == 60 + n % 16;
+                        if (! good)
+                        {
+                            ++wrong;
+                            expect (false, simple::resolutionName (resolution) + " steps, " + String (bpm) + " BPM, " + String (rate)
+                                               + " Hz, blocks of " + String (block) + ": " + String ((int) ons.size()) + " of "
+                                               + String (numSteps) + " steps, off the grid or out of order");
+                        }
+                    }
+        logMessage ("    " + String (cases) + " combinations, " + String (wrong) + " wrong");
+        expectEquals (cases, 3 * 12 * 3 * 5, "the grid was run in full");
+        expectEquals (wrong, 0, "combinations with a step off its sample");
     }
 
     void jumps()

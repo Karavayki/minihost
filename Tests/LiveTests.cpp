@@ -264,36 +264,64 @@ public:
             }
         }
 
-        beginTest ("a count-in starts on the accent of beat -4 at any tempo, with no extra click before it");
+        beginTest ("a count-in clicks once per beat, starting on the accent, with no extra click before it, at any tempo");
         {
-            // At 113 BPM and 48 kHz the bar is 101946.9 samples, rounded up to 101947, so
-            // a count-in that began at -101947 samples would begin 0.0000039 beats before -4
-            for (const double bpm : { 113.0, 120.0, 97.0 })
-            {
-                StepSequencer seq;
-                Transport transport (seq);
-                Metronome click (transport);
-                transport.setSampleRate (rate);
-                transport.countIn = true;
-                click.prepareToPlay (rate, block);
-                click.enabled = true;
-                seq.bpm = bpm;
-                seq.recording = true;
-                seq.playing = true;
+            // At 113 BPM and 48 kHz the bar is 101946.9 samples, rounded up to 101947, so a
+            // count-in that began at -101947 samples would begin 0.0000039 beats before -4.
+            // Tempos from 20 to 300, two rates, bars of three and four beats.
+            std::vector<double> tempos { 37.5, 64.0, 97.0, 113.0, 133.0, 150.25, 199.0 };
+            for (double bpm = 20.0; bpm <= 300.0; bpm += 10.0)
+                tempos.push_back (bpm);
 
-                AudioBuffer<float> buffer (2, block);
-                auto midi = testutil::presizedMidiBuffer();
-                transport.advance (block);
-                click.processBlock (buffer, midi);
+            int cases = 0, wrong = 0;
+            for (const double bpm : tempos)
+                for (const double sampleRate : { 44100.0, 48000.0 })
+                    for (const int perBar : { 3, 4 })
+                    {
+                        StepSequencer seq;
+                        Transport transport (seq);
+                        Metronome click (transport);
+                        transport.setSampleRate (sampleRate);
+                        transport.countIn = true;
+                        transport.beatsPerBar = perBar;
+                        click.prepareToPlay (sampleRate, block);
+                        click.enabled = true;
+                        seq.bpm = bpm;
+                        seq.recording = true;
+                        seq.playing = true;
 
-                const String what = String (bpm) + " BPM: ";
-                expectEquals ((int) click.clicks.load(), 1, what + "one click in the first block");
-                expectEquals ((int) click.accents.load(), 1, what + "and it is the accent");
-                expect (firstSound (buffer) <= 1, what + "which sounds from the start (a click's first sample is silent), at "
-                                                      + String (firstSound (buffer)));
-                expectEquals ((int) *transport.getPosition()->getBarCount(), -1, what + "in bar -1, the bar before bar 0");
-                expect (*transport.getPosition()->getPpqPosition() >= -4.0, what + "the count-in doesn't start before beat -4");
-            }
+                        // Two bars: the count-in, then the first bar after it, less one sample
+                        const auto barSamples = (int64) std::llround (perBar * 60.0 / bpm * sampleRate);
+                        const int64 total = 2 * barSamples - 1;
+                        AudioBuffer<float> buffer (2, block);
+                        auto midi = testutil::presizedMidiBuffer();
+                        bool firstBlockRight = true;
+                        for (int64 done = 0; done < total; done += block)
+                        {
+                            const int n = (int) jmin ((int64) block, total - done);
+                            buffer.setSize (2, n, false, false, true);
+                            transport.advance (n);
+                            click.processBlock (buffer, midi);
+                            if (done == 0)
+                                firstBlockRight = click.clicks.load() == 1 && click.accents.load() == 1
+                                               && *transport.getPosition()->getBarCount() == -1
+                                               && *transport.getPosition()->getPpqPosition() >= -(double) perBar;
+                        }
+
+                        ++cases;
+                        const bool good = firstBlockRight && (int) click.clicks.load() == 2 * perBar && (int) click.accents.load() == 2;
+                        if (! good)
+                        {
+                            ++wrong;
+                            expect (false, String (bpm) + " BPM, " + String (sampleRate) + " Hz, " + String (perBar) + " beats: "
+                                               + (firstBlockRight ? "" : "the first block didn't have one accented click in bar -1; ")
+                                               + String ((int) click.clicks.load()) + " clicks (expected " + String (2 * perBar) + "), "
+                                               + String ((int) click.accents.load()) + " accents (expected 2)");
+                        }
+                    }
+            logMessage ("    " + String (cases) + " combinations, " + String (wrong) + " wrong");
+            expectEquals (cases, (int) tempos.size() * 2 * 2, "the grid was run in full");
+            expectEquals (wrong, 0, "count-ins with a missing, extra or misplaced click");
         }
 
         beginTest ("the click is silent when off, and its volume scales it");
