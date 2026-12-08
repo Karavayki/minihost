@@ -61,7 +61,7 @@ public:
         while (sampleAt ((double) index * length) < sample)
             ++index;
         const double beats = (double) index * length;
-        return { beats, sampleAt (beats) };
+        return { .beats = beats, .sample = sampleAt (beats) };
     }
 
     // The first multiple of `length` beats after `beats`: where a step that started at

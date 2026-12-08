@@ -453,8 +453,10 @@ private:
         struct Case { double bpm, sampleRate; int block; };
         // 133 BPM, 512 samples: step 75 is at 406015.04, which the block starting at 406016
         // opens just past. 64 BPM, 44.1 kHz, 256: a beat at 82687.5.
-        for (const auto [bpm, sampleRate, block] : { Case { 133.0, 48000.0, 512 }, Case { 64.0, 44100.0, 256 },
-                                                     Case { 133.0, 48000.0, 64 }, Case { 97.0, 44100.0, 1000 } })
+        for (const auto [bpm, sampleRate, block] : { Case { .bpm = 133.0, .sampleRate = 48000.0, .block = 512 },
+                                                     Case { .bpm = 64.0, .sampleRate = 44100.0, .block = 256 },
+                                                     Case { .bpm = 133.0, .sampleRate = 48000.0, .block = 64 },
+                                                     Case { .bpm = 97.0, .sampleRate = 44100.0, .block = 1000 } })
         {
             constexpr int numSteps = 150;
             StepSequencer seq;
@@ -509,7 +511,7 @@ private:
                         const auto ons = only (Event::on, render (seq, sampleOfBeat ((double) numSteps / perBeat, bpm, rate),
                                                                   blocksOf (block), rate));
                         ++cases;
-                        bool good = (int) ons.size() == numSteps;
+                        bool good = ons.size() == (size_t) numSteps;
                         for (int n = 0; good && n < numSteps; ++n)
                             good = ons[(size_t) n].position == sampleOfBeat ((double) n / perBeat, bpm, rate) && ons[(size_t) n].note == 60 + n % 16;
                         if (! good)

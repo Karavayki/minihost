@@ -106,6 +106,23 @@ namespace
         SectionWatchdog& watchdog;
     };
 
+    // Everything that ran passed, but not everything ran
+    void reportPartialRun()
+    {
+        std::cout << "===== partial run, so not reported as a pass =====\n";
+        for (const auto& what : partialRuns)
+            std::cout << "  skipped: " << what << "\n";
+        mlog::info ("test: partial run, exiting 77");
+    }
+
+    // ctest reads 0 as passed, 77 as skipped (its SKIP_RETURN_CODE for these tests) and anything else as failed
+    int exitCode (int numResults, int failed, bool partial)
+    {
+        if (numResults == 0 || failed > 0)
+            return 1;
+        return partial ? 77 : 0;
+    }
+
     int argValue (const StringArray& args, const String& name, int fallback)
     {
         const auto i = args.indexOf (name);
@@ -185,17 +202,11 @@ int main (int argc, char* argv[])
 
     mlog::info ("test: done, " + String (passed) + " passed, " + String (failed) + " failed");
 
-    // Everything that ran passed, but not everything ran: ctest shows 77 as "Skipped"
     const bool partial = failed == 0 && ! partialRuns.isEmpty();
     if (partial)
-    {
-        std::cout << "===== partial run, so not reported as a pass =====\n";
-        for (const auto& what : partialRuns)
-            std::cout << "  skipped: " << what << "\n";
-        mlog::info ("test: partial run, exiting 77");
-    }
+        reportPartialRun();
 
     mlog::shutdown();
     currentRunner = nullptr;
-    return runner.getNumResults() == 0 || failed > 0 ? 1 : partial ? 77 : 0;
+    return exitCode (runner.getNumResults(), failed, partial);
 }

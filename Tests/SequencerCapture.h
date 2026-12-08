@@ -60,8 +60,8 @@ namespace capture
                 const auto m = meta.getMessage();
                 // Only note events carry a note and a velocity; every other kind has zeros
                 Event e { .position = position + meta.samplePosition, .kind = Event::other };
-                if (m.isNoteOn())             e = { e.position, Event::on, m.getNoteNumber(), m.getVelocity(), m.getChannel() };
-                else if (m.isNoteOff())       e = { e.position, Event::off, m.getNoteNumber(), 0, m.getChannel() };
+                if (m.isNoteOn())             e = { .position = e.position, .kind = Event::on, .note = m.getNoteNumber(), .velocity = m.getVelocity(), .channel = m.getChannel() };
+                else if (m.isNoteOff())       e = { .position = e.position, .kind = Event::off, .note = m.getNoteNumber(), .velocity = 0, .channel = m.getChannel() };
                 else if (m.isAllNotesOff())   e.kind = Event::allOff, e.channel = m.getChannel();
                 else if (m.isMidiClock())     e.kind = Event::clock;
                 else if (m.isMidiStart())     e.kind = Event::start;

@@ -606,49 +606,92 @@ private:
         return (int64) std::ceil (beats * 60.0 * sampleRate / bpm - 1e-6);
     }
 
+    // Plays 16 Pattern steps and their MIDI clock; says what is wrong, or nothing
+    String patternAndClockProblem (double bpm, double rate, int block)
+    {
+        StepSequencer seq; setTestPattern (seq);
+        seq.mode = (int) StepSequencer::Mode::pattern;
+        seq.bpm = bpm;
+        pattern::Project project;
+        for (size_t step = 0; step < 16; ++step)
+        {
+            project.patterns[0].trigs[step].on = true;
+            project.patterns[0].trigs[step].note = 36 + (int) step;
+        }
+        seq.patternPlayer().setProject (project);
+        seq.playing = true;
+
+        constexpr int numSteps = 16, numTicks = 24 * 4;
+        const auto events = render (seq, sampleOfBeat (numSteps / 4.0, bpm, rate), blocksOf (block), rate);
+        const auto ons = only (Event::on, events);
+        const auto ticks = only (Event::clock, events);
+
+        bool good = (int) ons.size() == numSteps && (int) ticks.size() == numTicks;
+        for (int n = 0; good && n < numSteps; ++n)
+            good = ons[(size_t) n].position == sampleOfBeat (n / 4.0, bpm, rate) && ons[(size_t) n].note == 36 + n;
+        for (int k = 0; good && k < numTicks; ++k)
+            good = ticks[(size_t) k].position == sampleOfBeat (k / 24.0, bpm, rate);
+        if (good)
+            return {};
+        return String (bpm) + " BPM, " + String (rate) + " Hz, blocks of " + String (block) + ": " + String ((int) ons.size())
+             + " of " + String (numSteps) + " steps and " + String ((int) ticks.size()) + " of " + String (numTicks)
+             + " ticks, or one off its sample";
+    }
+
     void patternStepsAndClockAreExactEverywhere()
     {
         beginTest ("Pattern steps and MIDI clock ticks are on their own samples across tempos, sample rates and buffer sizes");
-        const double tempos[] = { 20.0, 37.5, 64.0, 97.0, 113.0, 120.0, 133.0, 150.25, 199.0, 300.0 };
         int cases = 0, wrong = 0;
-        for (const double bpm : tempos)
+        for (const double bpm : { 20.0, 37.5, 64.0, 97.0, 113.0, 120.0, 133.0, 150.25, 199.0, 300.0 })
             for (const double rate : { 44100.0, 48000.0, 96000.0 })
                 for (const int block : { 37, 512, 4096 })
                 {
-                    StepSequencer seq; setTestPattern (seq);
-                    seq.mode = (int) StepSequencer::Mode::pattern;
-                    seq.bpm = bpm;
-                    pattern::Project project;
-                    for (size_t step = 0; step < 16; ++step)
-                    {
-                        project.patterns[0].trigs[step].on = true;
-                        project.patterns[0].trigs[step].note = 36 + (int) step;
-                    }
-                    seq.patternPlayer().setProject (project);
-                    seq.playing = true;
-
-                    constexpr int numSteps = 16, numTicks = 24 * 4;
-                    const auto events = render (seq, sampleOfBeat (numSteps / 4.0, bpm, rate), blocksOf (block), rate);
-                    const auto ons = only (Event::on, events);
-                    const auto ticks = only (Event::clock, events);
-
-                    bool good = (int) ons.size() == numSteps && (int) ticks.size() == numTicks;
-                    for (int n = 0; good && n < numSteps; ++n)
-                        good = ons[(size_t) n].position == sampleOfBeat (n / 4.0, bpm, rate) && ons[(size_t) n].note == 36 + n;
-                    for (int k = 0; good && k < numTicks; ++k)
-                        good = ticks[(size_t) k].position == sampleOfBeat (k / 24.0, bpm, rate);
                     ++cases;
-                    if (! good)
+                    if (const auto problem = patternAndClockProblem (bpm, rate, block); problem.isNotEmpty())
                     {
                         ++wrong;
-                        expect (false, String (bpm) + " BPM, " + String (rate) + " Hz, blocks of " + String (block) + ": "
-                                           + String ((int) ons.size()) + " of " + String (numSteps) + " steps and "
-                                           + String ((int) ticks.size()) + " of " + String (numTicks) + " ticks, or one off its sample");
+                        expect (false, problem);
                     }
                 }
         logMessage ("    " + String (cases) + " combinations, " + String (wrong) + " wrong");
         expectEquals (cases, 90, "the grid was run in full");
         expectEquals (wrong, 0, "combinations with a step or a tick off its sample");
+    }
+
+    // Asks for the Pattern sequencer in the first block that starts at or after 1.3 beats, and says
+    // what is wrong with where it started, or nothing
+    String switchProblem (double bpm, double rate, int block)
+    {
+        StepSequencer seq; setTestPattern (seq);
+        seq.bpm = bpm;
+        pattern::Project project;
+        project.patterns[0].trigs[0].on = true;
+        project.patterns[0].trigs[0].note = 24; // below anything the Simple sequencer plays
+        seq.patternPlayer().setProject (project);
+        seq.playing = true;
+
+        int64 done = 0, requestedAt = -1;
+        const auto ons = only (Event::on, render (seq, sampleOfBeat (4.0, bpm, rate), [&]
+        {
+            if (requestedAt < 0 && done >= sampleOfBeat (1.3, bpm, rate))
+            {
+                requestedAt = done;
+                seq.mode = (int) StepSequencer::Mode::pattern;
+            }
+            done += block;
+            return block;
+        }, rate));
+
+        int beat = 0;
+        while (sampleOfBeat (beat, bpm, rate) < requestedAt)
+            ++beat;
+        const auto expectedAt = sampleOfBeat (beat, bpm, rate);
+        const auto first = std::ranges::find_if (ons, [] (const Event& e) { return e.note == 24; });
+        if (requestedAt >= 0 && first != ons.end() && first->position == expectedAt)
+            return {};
+        return String (bpm) + " BPM, " + String (rate) + " Hz, blocks of " + String (block) + ": asked at " + String (requestedAt)
+             + ", expected the Pattern sequencer at " + String (expectedAt) + ", got "
+             + (first != ons.end() ? String (first->position) : String ("no note"));
     }
 
     void modeSwitchIsOnTheNextBeatEverywhere()
@@ -659,40 +702,11 @@ private:
             for (const double rate : { 44100.0, 48000.0, 96000.0 })
                 for (const int block : { 37, 256, 512, 1000, 4096 })
                 {
-                    StepSequencer seq; setTestPattern (seq);
-                    seq.bpm = bpm;
-                    pattern::Project project;
-                    project.patterns[0].trigs[0].on = true;
-                    project.patterns[0].trigs[0].note = 24; // below anything the Simple sequencer plays
-                    seq.patternPlayer().setProject (project);
-                    seq.playing = true;
-
-                    // The request comes with the first block that starts at or after 1.3 beats
-                    int64 done = 0, requestedAt = -1;
-                    const auto ons = only (Event::on, render (seq, sampleOfBeat (4.0, bpm, rate), [&]
-                    {
-                        if (requestedAt < 0 && done >= sampleOfBeat (1.3, bpm, rate))
-                        {
-                            requestedAt = done;
-                            seq.mode = (int) StepSequencer::Mode::pattern;
-                        }
-                        done += block;
-                        return block;
-                    }, rate));
-
-                    int beat = 0;
-                    while (sampleOfBeat (beat, bpm, rate) < requestedAt)
-                        ++beat;
-                    const auto first = std::ranges::find_if (ons, [] (const Event& e) { return e.note == 24; });
-                    const bool good = requestedAt >= 0 && first != ons.end() && first->position == sampleOfBeat (beat, bpm, rate);
                     ++cases;
-                    if (! good)
+                    if (const auto problem = switchProblem (bpm, rate, block); problem.isNotEmpty())
                     {
                         ++wrong;
-                        expect (false, String (bpm) + " BPM, " + String (rate) + " Hz, blocks of " + String (block) + ": asked at "
-                                           + String (requestedAt) + ", expected the Pattern sequencer at "
-                                           + String (sampleOfBeat (beat, bpm, rate)) + ", got "
-                                           + (first != ons.end() ? String (first->position) : String ("no note")));
+                        expect (false, problem);
                     }
                 }
         logMessage ("    " + String (cases) + " combinations, " + String (wrong) + " wrong");

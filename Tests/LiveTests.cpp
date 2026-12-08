@@ -264,14 +264,46 @@ public:
             }
         }
 
+        countInClicksOnEveryBeat();
+
+        beginTest ("the click is silent when off, and its volume scales it");
+        {
+            StepSequencer seq;
+            Transport transport (seq);
+            Metronome click (transport);
+            transport.setSampleRate (rate);
+            click.prepareToPlay (rate, block);
+            seq.playing = true;
+
+            AudioBuffer<float> buffer (2, block);
+            auto midi = testutil::presizedMidiBuffer();
+            transport.advance (block);
+            click.processBlock (buffer, midi);
+            expectEquals (buffer.getMagnitude (0, block), 0.0f);
+
+            seq.playing = false; transport.advance (block);
+            click.enabled = true; click.volume = 1.0f; seq.playing = true;
+            transport.advance (block); click.processBlock (buffer, midi);
+            const auto loud = buffer.getMagnitude (0, block);
+
+            seq.playing = false; transport.advance (block);
+            click.volume = 0.25f; seq.playing = true;
+            transport.advance (block); click.processBlock (buffer, midi);
+            expectWithinAbsoluteError (buffer.getMagnitude (0, block), loud * 0.25f, 1e-4f);
+        }
+    }
+
+private:
+    void countInClicksOnEveryBeat()
+    {
         beginTest ("a count-in clicks once per beat, starting on the accent, with no extra click before it, at any tempo");
         {
             // At 113 BPM and 48 kHz the bar is 101946.9 samples, rounded up to 101947, so a
             // count-in that began at -101947 samples would begin 0.0000039 beats before -4.
             // Tempos from 20 to 300, two rates, bars of three and four beats.
             std::vector<double> tempos { 37.5, 64.0, 97.0, 113.0, 133.0, 150.25, 199.0 };
-            for (double bpm = 20.0; bpm <= 300.0; bpm += 10.0)
-                tempos.push_back (bpm);
+            for (int tens = 2; tens <= 30; ++tens)
+                tempos.push_back (10.0 * tens);
 
             int cases = 0, wrong = 0;
             for (const double bpm : tempos)
@@ -322,32 +354,6 @@ public:
             logMessage ("    " + String (cases) + " combinations, " + String (wrong) + " wrong");
             expectEquals (cases, (int) tempos.size() * 2 * 2, "the grid was run in full");
             expectEquals (wrong, 0, "count-ins with a missing, extra or misplaced click");
-        }
-
-        beginTest ("the click is silent when off, and its volume scales it");
-        {
-            StepSequencer seq;
-            Transport transport (seq);
-            Metronome click (transport);
-            transport.setSampleRate (rate);
-            click.prepareToPlay (rate, block);
-            seq.playing = true;
-
-            AudioBuffer<float> buffer (2, block);
-            auto midi = testutil::presizedMidiBuffer();
-            transport.advance (block);
-            click.processBlock (buffer, midi);
-            expectEquals (buffer.getMagnitude (0, block), 0.0f);
-
-            seq.playing = false; transport.advance (block);
-            click.enabled = true; click.volume = 1.0f; seq.playing = true;
-            transport.advance (block); click.processBlock (buffer, midi);
-            const auto loud = buffer.getMagnitude (0, block);
-
-            seq.playing = false; transport.advance (block);
-            click.volume = 0.25f; seq.playing = true;
-            transport.advance (block); click.processBlock (buffer, midi);
-            expectWithinAbsoluteError (buffer.getMagnitude (0, block), loud * 0.25f, 1e-4f);
         }
     }
 };
@@ -416,42 +422,7 @@ public:
             expectEquals (firstPattern (engine).trigs[1].nudge, 0);
         }
 
-        beginTest ("a note played just before a pattern changes is recorded into the pattern it was played in, at any buffer size");
-        {
-            // A01 chains to A02 at sample 96000. A key pressed at 95000 and let go at 95500 is
-            // 1000 samples early for step 1 of the next loop: A01, step 1, nudge -4.
-            std::vector<String> recorded;
-            for (const int size : { 512, 4096 })
-            {
-                StepSequencer seq;
-                seq.prepareToPlay (rate, size);
-                seq.mode = (int) StepSequencer::Mode::pattern;
-                seq.bpm = 120.0;
-                seq.recording = true;
-                pattern::Project project;
-                project.chain = { 0, 1 };
-                seq.patternPlayer().setProject (project);
-                seq.playing = true;
-
-                AudioBuffer<float> audio (2, size);
-                StringArray notes;
-                for (int64 at = 0; at < 98304; at += size)
-                {
-                    auto midi = testutil::presizedMidiBuffer();
-                    if (95000 >= at && 95000 < at + size)
-                        midi.addEvent (on (70), (int) (95000 - at));
-                    if (95500 >= at && 95500 < at + size)
-                        midi.addEvent (off (70), (int) (95500 - at));
-                    seq.processBlock (audio, midi);
-                    for (const auto& n : seq.recorder.takeAll())
-                        notes.add (pattern::patternName (n.pattern) + " step " + String (n.step + 1) + " nudge " + String (n.nudge)
-                                   + (n.released ? " released, length " + String (n.length) : String()));
-                }
-                recorded.push_back (notes.joinIntoString ("; "));
-            }
-            expectEquals (recorded[0], String ("A01 step 1 nudge -4; A01 step 1 nudge 0 released, length 0.125"), "blocks of 512");
-            expectEquals (recorded[1], recorded[0], "blocks of 4096 record the same");
-        }
+        noteBeforeAPatternChangeIsRecordedWhereItWasPlayed();
 
         beginTest ("the second pass overdubs, and recording off records nothing");
         {
@@ -500,6 +471,47 @@ public:
             play (engine, clock, barSamples, { { 1000, on (60) } });
             engine.applyRecordedNotes();
             expect (firstPattern (engine).isEmpty());
+        }
+    }
+
+private:
+    void noteBeforeAPatternChangeIsRecordedWhereItWasPlayed()
+    {
+        beginTest ("a note played just before a pattern changes is recorded into the pattern it was played in, at any buffer size");
+        {
+            // A01 chains to A02 at sample 96000. A key pressed at 95000 and let go at 95500 is
+            // 1000 samples early for step 1 of the next loop: A01, step 1, nudge -4.
+            std::vector<String> recorded;
+            for (const int size : { 512, 4096 })
+            {
+                StepSequencer seq;
+                seq.prepareToPlay (rate, size);
+                seq.mode = (int) StepSequencer::Mode::pattern;
+                seq.bpm = 120.0;
+                seq.recording = true;
+                pattern::Project project;
+                project.chain = { 0, 1 };
+                seq.patternPlayer().setProject (project);
+                seq.playing = true;
+
+                AudioBuffer<float> audio (2, size);
+                StringArray notes;
+                for (int64 at = 0; at < 98304; at += size)
+                {
+                    auto midi = testutil::presizedMidiBuffer();
+                    if (95000 >= at && 95000 < at + size)
+                        midi.addEvent (on (70), (int) (95000 - at));
+                    if (95500 >= at && 95500 < at + size)
+                        midi.addEvent (off (70), (int) (95500 - at));
+                    seq.processBlock (audio, midi);
+                    for (const auto& n : seq.recorder.takeAll())
+                        notes.add (pattern::patternName (n.pattern) + " step " + String (n.step + 1) + " nudge " + String (n.nudge)
+                                   + (n.released ? " released, length " + String (n.length) : String()));
+                }
+                recorded.push_back (notes.joinIntoString ("; "));
+            }
+            expectEquals (recorded[0], String ("A01 step 1 nudge -4; A01 step 1 nudge 0 released, length 0.125"), "blocks of 512");
+            expectEquals (recorded[1], recorded[0], "blocks of 4096 record the same");
         }
     }
 };
