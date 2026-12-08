@@ -35,9 +35,17 @@ void SimplePlayer::render (MidiBuffer& midi, int numSamples, double bpm, int cha
     grid.beginBlock (bpm);
     const double stepBeats = 1.0 / simple::stepsPerBeat (playing->resolution);
 
-    // The tempo or the step length may have changed since the last block
+    // The tempo or the step length may have changed since the last block. A shorter
+    // step length can put grid points behind us; the next step is the first one ahead.
     if (stepStarted)
+    {
         scheduleStepEnd (stepBeats);
+        if (const double now = grid.beatsAt (grid.getBlockStart()); nextStepBeat < now)
+        {
+            nextStepBeat = std::ceil (now / stepBeats - 1e-9) * stepBeats;
+            nextStepAt = grid.sampleAt (nextStepBeat);
+        }
+    }
     noteOffAt = grid.sampleAt (noteOffBeat);
 
     const int64 blockStart = grid.getBlockStart();

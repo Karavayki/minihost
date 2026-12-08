@@ -419,6 +419,23 @@ private:
         }
         expect (at == std::vector<int64> { 0, 6000, 24000, 48000 },
                 "sixteenths at 0 and 6000, then quarter notes on the beat; got " + got.joinIntoString (" "));
+
+        // Shorter: the grid points the long step has already passed are not played late
+        StepSequencer shorter;
+        play (shorter, quarters);
+        done = 0;
+        const auto shortened = only (Event::on, render (shorter, 37000, [&]
+        {
+            if (done == 21500)
+                shorter.simplePlayer().setSequence (steps (8)); // near the end of step 1
+            done += 500;
+            return 500;
+        }));
+        StringArray shortGot;
+        for (const auto& e : shortened)
+            shortGot.add (String (e.position));
+        expect (shortGot.joinIntoString (" ") == "0 24000 30000 36000",
+                "a quarter note at 0, then sixteenths from the next beat; got " + shortGot.joinIntoString (" "));
     }
 
     void jumps()
