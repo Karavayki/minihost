@@ -248,7 +248,7 @@ private:
         const auto took = (int) (Time::getMillisecondCounter() - start);
         expectEquals (engine.getRejected().size(), rejectedBefore);
         expectEquals (engine.knownPlugins.getNumTypes(), expectedUsable);
-        expect (took < 30000, "rescan took " + String (took) + " ms");
+        expect (took < testutil::timeLimitMs (30000), "rescan took " + String (took) + " ms");
 
         engine.clearRejected();
         expectEquals (engine.getRejected().size(), 0);

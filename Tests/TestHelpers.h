@@ -121,6 +121,25 @@ namespace testutil
     // Set by the sanitizer and coverage test presets: tests that would try every installed
     // plugin use only the preferred ones, so a third-party plugin's own crash or leak doesn't
     // fail a run that checks MiniHost's code
+    // True in a sanitizer build, which runs several times slower than a normal one
+    constexpr bool sanitizedBuild()
+    {
+#if defined (__SANITIZE_ADDRESS__) || defined (__SANITIZE_THREAD__)
+        return true;
+#elif defined (__has_feature)
+  #if __has_feature (address_sanitizer) || __has_feature (thread_sanitizer)
+        return true;
+  #else
+        return false;
+  #endif
+#else
+        return false;
+#endif
+    }
+
+    // A wall-clock limit, stretched in sanitizer builds so it measures the code, not the sanitizer
+    constexpr int timeLimitMs (int normalMs) { return sanitizedBuild() ? 3 * normalMs : normalMs; }
+
     // MINIHOST_QUICK_TESTS set: the integration and GUI suites skip scanning every installed
     // plugin, which is most of their time, and use the plugin list the last full scan saved.
     // With no saved list the full scan runs anyway. Run without it before a release, and
