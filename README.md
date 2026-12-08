@@ -390,6 +390,7 @@ is MiniHost's, while plugins leak at exit in ways LeakSanitizer can't attribute.
 | `Source/NotePlayer.h` | The interface both sequencers implement |
 | `Source/SnapshotSlot.h` | Hands edits over to the audio thread without locks |
 | `Source/Transport.h` | The play head plugins read: tempo, time signature, beat position, play state; owns the count-in |
+| `Source/TransportControls.h` | The settings the transport reads: Play, the tempo and Rec |
 | `Source/Timeline.h` | What the sequencer asks the transport: Play and the tempo for this block, and how long until playback starts |
 | `Source/Metronome.h` | The click, a graph node mixed into the output |
 | `Source/LiveRecorder.h` | Places notes played while recording, and hands them to the message thread without locks |

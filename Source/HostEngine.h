@@ -149,8 +149,7 @@ private:
     // Between the device and the graph player: measures the output and logs device events
     struct DeviceCallback final : public juce::AudioIODeviceCallback
     {
-        DeviceCallback (juce::AudioProcessorPlayer& p, Meter& m, std::unique_ptr<Transport>& t)
-            : player (p), meter (m), transport (t) {}
+        DeviceCallback (juce::AudioProcessorPlayer& p, Meter& m) : player (p), meter (m) {}
         void audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut,
                                                int numSamples, const juce::AudioIODeviceCallbackContext&) override;
         void audioDeviceAboutToStart (juce::AudioIODevice*) override;
@@ -159,7 +158,7 @@ private:
 
         juce::AudioProcessorPlayer& player;
         Meter& meter;
-        std::unique_ptr<Transport>& transport;
+        Transport* transport = nullptr; // set once by the engine, before the device opens
     };
 
     void openAudioDevice();
@@ -183,7 +182,7 @@ private:
     juce::AudioProcessorGraph graph;
     juce::AudioProcessorPlayer player;
     std::unique_ptr<Transport> timeline; // the play head plugins see; made once the sequencer exists
-    DeviceCallback deviceCallback { player, meter, timeline };
+    DeviceCallback deviceCallback { player, meter };
     juce::AudioProcessorGraph::Node::Ptr audioOutNode, midiInNode, sequencerNode, metronomeNode;
     Metronome* click = nullptr; // owned by the graph
     StepSequencer* sequencerProcessor = nullptr; // owned by the graph

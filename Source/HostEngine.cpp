@@ -77,6 +77,7 @@ HostEngine::HostEngine (Options o) : options (std::move (o))
     timeline->setSampleRate (options.offlineSampleRate);
     graph.setPlayHead (timeline.get());
     sequencerProcessor->setTimeline (timeline.get());
+    deviceCallback.transport = timeline.get();
 
     auto metronomeProcessor = std::make_unique<Metronome> (*timeline);
     click = metronomeProcessor.get();

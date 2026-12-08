@@ -6,6 +6,7 @@
 #include "NotePlayer.h"
 #include "LiveRecorder.h"
 #include "Timeline.h"
+#include "TransportControls.h"
 #include "KeyboardQueue.h"
 #include "Realtime.h"
 #include <atomic>
@@ -27,7 +28,7 @@ class PatternPlayer;
 // pass through it to the synth, and are recorded into the pattern while recording.
 // The GUI changes settings through atomics and hands the players their sequences
 // through lock-free hand-overs, so the audio thread never waits on a lock.
-class StepSequencer final : public juce::AudioProcessor
+class StepSequencer final : public juce::AudioProcessor, public TransportControls
 {
 public:
     enum class Mode { simple = 0, pattern = 1 };
@@ -36,10 +37,8 @@ public:
     StepSequencer();
     ~StepSequencer() override;
 
-    // Shared by both sequencers
+    // Shared by both sequencers, with playing, bpm and recording from TransportControls
     std::atomic<int> mode { 0 };         // Mode
-    std::atomic<bool> playing { false };
-    std::atomic<double> bpm { 120.0 };   // also set by the audio thread when a pattern with its own tempo starts
     std::atomic<int> midiChannel { 1 };  // 1..16
     std::atomic<int> scale { 0 };        // notes::Scale
     std::atomic<int> currentStep { -1 }; // the active sequencer's step, -1 while stopped
@@ -48,8 +47,7 @@ public:
     std::atomic<bool> sendMidiClock { true };
 
     // Live playing and recording
-    std::atomic<bool> recording { false };          // record live notes into the playing pattern
-    std::atomic<bool> quantizeRecording { false };  // record them on the grid, without nudge
+    std::atomic<bool> quantizeRecording { false };  // record live notes on the grid, without nudge
     std::atomic<bool> keysEnabled { true };         // the computer keyboard plays the synth
     std::atomic<int> keysTranspose { 0 };           // semitones, for the computer keyboard
     LiveRecorder recorder;

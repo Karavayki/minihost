@@ -1,12 +1,12 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
-#include "StepSequencer.h"
+#include "TransportControls.h"
 #include "Timeline.h"
 #include "Realtime.h"
 #include "Tempo.h"
 
-// MiniHost's timeline, and the play head every plugin sees: tempo, 4/4 time, the
+// MiniHost's timeline, and the play head every plugin sees: tempo, the time signature, the
 // position in beats and whether MiniHost is playing. Tempo-synced plugins (delays,
 // LFOs, arpeggiators) read it. Position 0 is where the sequencer starts step 1.
 //
@@ -23,7 +23,7 @@ class Transport final : public juce::AudioPlayHead,
                         public Timeline
 {
 public:
-    explicit Transport (const StepSequencer& s) : sequencer (s) {}
+    explicit Transport (const TransportControls& c) : controls (c) {}
 
     // Settings, changed from the GUI
     std::atomic<bool> countIn { false };   // count in one bar when Play starts a recording
@@ -36,13 +36,13 @@ public:
 
     void advance (int numSamples) MINIHOST_NONBLOCKING
     {
-        const bool shouldRun = sequencer.playing.load();
-        const double previousBeatsPerSample = beatsPerSample();
-        bpm = tempo::clamp (sequencer.bpm.load());
+        const bool shouldRun = controls.playing.load();
+        const double previousBeatsPerSample = blockBeatsPerSample; // as the last block played, even if the rate changed since
+        bpm = tempo::clamp (controls.bpm.load());
 
         if (shouldRun && ! running)
         {
-            position = countIn.load() && sequencer.recording.load() ? -barLength() : 0;
+            position = countIn.load() && controls.recording.load() ? -barLength() : 0;
             beats = beatsAtSample (position);
         }
         else if (running)
@@ -60,6 +60,7 @@ public:
 
         running = shouldRun;
         blockLength = numSamples;
+        blockBeatsPerSample = beatsPerSample();
         countingIn = running && position < 0;
     }
 
@@ -88,7 +89,7 @@ public:
         info.setPpqPositionOfLastBarStart (std::floor (beats / perBar) * perBar);
         info.setBarCount ((juce::int64) std::floor (beats / perBar));
         info.setIsPlaying (playing);
-        info.setIsRecording (playing && sequencer.recording.load());
+        info.setIsRecording (playing && controls.recording.load());
         info.setIsLooping (false);
         return info;
     }
@@ -101,10 +102,11 @@ private:
         return (juce::int64) std::round (juce::jlimit (1, 16, beatsPerBar.load()) * 60.0 / bpm * sampleRate);
     }
 
-    const StepSequencer& sequencer;
+    const TransportControls& controls;
     double sampleRate = 44100.0, bpm = 120.0;
     juce::int64 position = 0; // samples since playback started; negative during a count-in
     double beats = 0.0;       // beats since playback started, at the start of this block
     int blockLength = 0;
+    double blockBeatsPerSample = 0.0; // the tempo and sample rate this block plays at
     bool running = false;
 };

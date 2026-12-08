@@ -738,6 +738,11 @@ public:
             expectWithinAbsoluteError (*t2.getPosition()->getPpqPosition(), 2.0 + 480.0 / 24000.0, 1e-9);
             t2.advance (480);     // and the next at 60
             expectWithinAbsoluteError (*t2.getPosition()->getPpqPosition(), 2.0 + 480.0 / 24000.0 + 480.0 / 48000.0, 1e-9);
+
+            t2.setSampleRate (96000.0); // the device restarts at another rate while playing
+            t2.advance (480);           // the block before played at 48 kHz
+            expectWithinAbsoluteError (*t2.getPosition()->getPpqPosition(), 2.0 + 480.0 / 24000.0 + 2 * 480.0 / 48000.0, 1e-9,
+                                       "a block is counted at the sample rate it played at");
         }
 
         beginTest ("a tempo change during the count-in keeps the beats counted, and the rest of the bar is at the new tempo");
