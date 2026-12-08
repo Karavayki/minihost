@@ -263,6 +263,38 @@ public:
             }
         }
 
+        beginTest ("a count-in starts on the accent of beat -4 at any tempo, with no extra click before it");
+        {
+            // At 113 BPM and 48 kHz the bar is 101946.9 samples, rounded up to 101947, so
+            // a count-in that began at -101947 samples would begin 0.0000039 beats before -4
+            for (const double bpm : { 113.0, 120.0, 97.0 })
+            {
+                StepSequencer seq;
+                Transport transport (seq);
+                Metronome click (transport);
+                transport.setSampleRate (rate);
+                transport.countIn = true;
+                click.prepareToPlay (rate, block);
+                click.enabled = true;
+                seq.bpm = bpm;
+                seq.recording = true;
+                seq.playing = true;
+
+                AudioBuffer<float> buffer (2, block);
+                auto midi = testutil::presizedMidiBuffer();
+                transport.advance (block);
+                click.processBlock (buffer, midi);
+
+                const String what = String (bpm) + " BPM: ";
+                expectEquals ((int) click.clicks.load(), 1, what + "one click in the first block");
+                expectEquals ((int) click.accents.load(), 1, what + "and it is the accent");
+                expect (firstSound (buffer) <= 1, what + "which sounds from the start (a click's first sample is silent), at "
+                                                      + String (firstSound (buffer)));
+                expectEquals ((int) *transport.getPosition()->getBarCount(), -1, what + "in bar -1, the bar before bar 0");
+                expect (*transport.getPosition()->getPpqPosition() >= -4.0, what + "the count-in doesn't start before beat -4");
+            }
+        }
+
         beginTest ("the click is silent when off, and its volume scales it");
         {
             StepSequencer seq;

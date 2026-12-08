@@ -42,13 +42,20 @@ public:
 
         if (shouldRun && ! running)
         {
-            position = countIn.load() && controls.recording.load() ? -barLength() : 0;
-            beats = beatsAtSample (position);
+            // A count-in starts at exactly minus one bar of beats. Its length in samples is
+            // rounded, so counting the beats back from the sample would start a hair before
+            // that, and the metronome would click for the beat before it.
+            const bool counting = countIn.load() && controls.recording.load();
+            position = counting ? -barLength() : 0;
+            beats = counting ? -(double) barBeats() : 0.0;
         }
         else if (running)
         {
+            const bool wasCountingIn = position < 0;
             position += blockLength;
             beats += blockLength * previousBeatsPerSample;
+            if (wasCountingIn && position >= 0)
+                beats = beatsAtSample (position); // the sequencer's grid starts here, at beat 0
             // During the count-in, a new tempo re-times the samples left until beat 0, so
             // the count carries on from the beats already counted and still ends on 0
             if (position < 0 && ! juce::exactlyEqual (beatsPerSample(), previousBeatsPerSample))
@@ -97,10 +104,9 @@ public:
 private:
     double beatsAtSample (juce::int64 sample) const { return (double) sample * beatsPerSample(); }
 
-    juce::int64 barLength() const
-    {
-        return (juce::int64) std::round (juce::jlimit (1, 16, beatsPerBar.load()) * 60.0 / bpm * sampleRate);
-    }
+    int barBeats() const { return juce::jlimit (1, 16, beatsPerBar.load()); }
+
+    juce::int64 barLength() const { return (juce::int64) std::round (barBeats() * 60.0 / bpm * sampleRate); }
 
     const TransportControls& controls;
     double sampleRate = 44100.0, bpm = 120.0;
