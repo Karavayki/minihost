@@ -67,6 +67,17 @@ private:
         double length;        // in steps, or pattern::infinite
     };
 
+    // Which pattern played from which sample of the block being rendered, with the position
+    // arithmetic it used, so a live note before a change point is placed in the pattern it
+    // was played in. Position(), from the audio thread after render(), reads them.
+    struct Segment
+    {
+        juce::int64 from = 0, activatedAt = 0, anchorSample = 0;
+        double anchorSteps = 0.0, anchorSamplesPerStep = 1.0;
+        int pattern = 0, length = 16;
+    };
+
+    void markSegment (juce::int64 from, const pattern::Pattern&);
     void activate (int patternIndex, juce::int64 atSample);
     int nextPattern (bool advanceChain);
     double samplesPerStep (const pattern::Pattern&) const;
@@ -90,6 +101,8 @@ private:
     double sampleRate = 44100.0;
     double blockTempo = tempo::standard; // the tempo of the block being rendered
     juce::Random random;
+    std::array<Segment, 8> segments {}; // when a block has more changes than that, the last one is kept
+    int numSegments = 0;
 
     // Position. Sample counts are since Play was pressed; steps are since the
     // current pattern started. stepsAt() maps one to the other.

@@ -7,6 +7,7 @@
 #include "TapTempo.h"
 #include "LiveRecorder.h"
 #include "KeyboardQueue.h"
+#include "PatternPlayer.h"
 #include "StepSequencer.h"
 #include "Transport.h"
 #include <thread>
@@ -385,6 +386,43 @@ public:
             engine.applyRecordedNotes();
             expect (firstPattern (engine).trigs[1].on);
             expectEquals (firstPattern (engine).trigs[1].nudge, 0);
+        }
+
+        beginTest ("a note played just before a pattern changes is recorded into the pattern it was played in, at any buffer size");
+        {
+            // A01 chains to A02 at sample 96000. A key pressed at 95000 and let go at 95500 is
+            // 1000 samples early for step 1 of the next loop: A01, step 1, nudge -4.
+            std::vector<String> recorded;
+            for (const int size : { 512, 4096 })
+            {
+                StepSequencer seq;
+                seq.prepareToPlay (rate, size);
+                seq.mode = (int) StepSequencer::Mode::pattern;
+                seq.bpm = 120.0;
+                seq.recording = true;
+                pattern::Project project;
+                project.chain = { 0, 1 };
+                seq.patternPlayer().setProject (project);
+                seq.playing = true;
+
+                AudioBuffer<float> audio (2, size);
+                StringArray notes;
+                for (int64 at = 0; at < 98304; at += size)
+                {
+                    auto midi = testutil::presizedMidiBuffer();
+                    if (95000 >= at && 95000 < at + size)
+                        midi.addEvent (on (70), (int) (95000 - at));
+                    if (95500 >= at && 95500 < at + size)
+                        midi.addEvent (off (70), (int) (95500 - at));
+                    seq.processBlock (audio, midi);
+                    for (const auto& n : seq.recorder.takeAll())
+                        notes.add (pattern::patternName (n.pattern) + " step " + String (n.step + 1) + " nudge " + String (n.nudge)
+                                   + (n.released ? " released, length " + String (n.length) : String()));
+                }
+                recorded.push_back (notes.joinIntoString ("; "));
+            }
+            expectEquals (recorded[0], String ("A01 step 1 nudge -4; A01 step 1 nudge 0 released, length 0.125"), "blocks of 512");
+            expectEquals (recorded[1], recorded[0], "blocks of 4096 record the same");
         }
 
         beginTest ("the second pass overdubs, and recording off records nothing");

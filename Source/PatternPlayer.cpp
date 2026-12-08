@@ -146,6 +146,7 @@ int PatternPlayer::nextPattern (bool advanceChain)
 void PatternPlayer::render (MidiBuffer& midi, int numSamples, double bpm, int channel)
 {
     blockTempo = tempo::clamp (bpm);
+    numSegments = 0;
     playing = project.acquire();
     if (playing == nullptr || ! started)
         return;
@@ -166,6 +167,8 @@ void PatternPlayer::render (MidiBuffer& midi, int numSamples, double bpm, int ch
             anchorSample = from - activatedAt;
             anchorSamplesPerStep = spsNow;
         }
+
+        markSegment (from, p);
 
         // The pattern hands over at its next change point, if something else is due
         int64 boundary = never;
@@ -192,6 +195,14 @@ void PatternPlayer::render (MidiBuffer& midi, int numSamples, double bpm, int ch
     const double steps = jmax (0.0, stepsAt (jmax ((int64) 0, blockEnd - 1 - activatedAt)));
     currentStep = (int) std::floor (steps) % p.length;
     currentPass = (int) std::floor (steps / p.length) + 1;
+}
+
+void PatternPlayer::markSegment (int64 from, const Pattern& p)
+{
+    const Segment segment { .from = from, .activatedAt = activatedAt, .anchorSample = anchorSample, .anchorSteps = anchorSteps,
+                            .anchorSamplesPerStep = anchorSamplesPerStep, .pattern = active, .length = p.length };
+    segments[(size_t) jmin (numSegments, (int) segments.size() - 1)] = segment;
+    numSegments = jmin (numSegments + 1, (int) segments.size());
 }
 
 void PatternPlayer::collectEvents (const Pattern& p, int64 from, int64 to, int64 boundary)
@@ -324,9 +335,17 @@ void PatternPlayer::noteOff (MidiBuffer& midi, int64 blockStart, int64 at, int c
 
 PatternPlayer::Position PatternPlayer::positionOf (int sampleInBlock, int blockLength) const
 {
-    const int length = playing != nullptr ? playing->patterns[(size_t) active].length : 16;
-    const int64 inPattern = jmax ((int64) 0, now - blockLength + sampleInBlock - activatedAt);
-    return { .pattern = active, .length = length, .steps = stepsAt (inPattern) };
+    const int64 sample = now - blockLength + sampleInBlock;
+    if (numSegments == 0)
+        return { .pattern = active, .length = 16, .steps = 0.0 };
+
+    // The last segment that had begun by that sample
+    size_t index = 0;
+    while (index + 1 < (size_t) numSegments && segments[index + 1].from <= sample)
+        ++index;
+    const auto& s = segments[index];
+    const int64 inPattern = jmax ((int64) 0, sample - s.activatedAt);
+    return { .pattern = s.pattern, .length = s.length, .steps = s.anchorSteps + (double) (inPattern - s.anchorSample) / s.anchorSamplesPerStep };
 }
 
 void PatternPlayer::stop (MidiBuffer& midi, int channel)
