@@ -39,6 +39,10 @@ same as in an earlier build come from its cache. To let build folders share it, 
 with the same settings doesn't compile JUCE again, run `ccache --set-config base_dir=$HOME` once.
 `-DMINIHOST_CCACHE=OFF` turns ccache off.
 
+Our files share JUCE's headers precompiled, which halves the time to rebuild after a change
+to a header many files include. `-DMINIHOST_PCH=OFF` turns that off; the `clang` preset does,
+for clang-tidy.
+
 ## Use
 
 1. Click **Scan plugins**. The window stays usable while it runs, and the status bar shows

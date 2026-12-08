@@ -17,8 +17,9 @@ option(MINIHOST_CCACHE "Compile through ccache when it's installed" ON)
 if(MINIHOST_CCACHE)
     find_program(CCACHE_PROGRAM ccache)
     if(CCACHE_PROGRAM)
-        set(CMAKE_C_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
-        set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+        # The sloppiness lets ccache cache files compiled with the precompiled header
+        set(CMAKE_C_COMPILER_LAUNCHER "${CCACHE_PROGRAM}" sloppiness=pch_defines,time_macros,include_file_mtime,include_file_ctime)
+        set(CMAKE_CXX_COMPILER_LAUNCHER ${CMAKE_C_COMPILER_LAUNCHER})
     endif()
 endif()
 
@@ -94,6 +95,26 @@ set(MINIHOST_LIBS
     juce::juce_audio_devices
     juce::juce_gui_extra)
 
+# JUCE's headers are most of each file's compile time, so our files share them
+# precompiled. JUCE's own module files are left out: each defines settings before it
+# includes its module's header. Off for clang-tidy, which can't always read the
+# compiler's precompiled header.
+option(MINIHOST_PCH "Precompile the JUCE headers" ON)
+set(MINIHOST_PCH_HEADERS
+    "$<$<COMPILE_LANGUAGE:CXX>:<juce_core/juce_core.h$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<juce_audio_basics/juce_audio_basics.h$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<juce_audio_processors/juce_audio_processors.h$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<juce_audio_utils/juce_audio_utils.h$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<juce_gui_basics/juce_gui_basics.h$<ANGLE-R>>")
+file(GLOB JUCE_MODULE_SOURCES ${CMAKE_SOURCE_DIR}/external/JUCE/modules/*/*.cpp)
+set_source_files_properties(${JUCE_MODULE_SOURCES} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+
+function(minihost_precompile target)
+    if(MINIHOST_PCH)
+        target_precompile_headers(${target} PRIVATE ${MINIHOST_PCH_HEADERS})
+    endif()
+endfunction()
+
 #==============================================================================
 # The app
 juce_add_gui_app(MiniHost
@@ -111,6 +132,7 @@ target_compile_definitions(MiniHost PRIVATE
 target_link_libraries(MiniHost
     PRIVATE ${MINIHOST_LIBS}
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+minihost_precompile(MiniHost)
 
 #==============================================================================
 # Tests
@@ -175,6 +197,7 @@ if(MINIHOST_BUILD_TESTS)
         PRIVATE ${MINIHOST_LIBS}
         PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
+    minihost_precompile(MiniHostTests)
     add_dependencies(MiniHostTests FixtureCrash FixtureHang FixtureLv2)
 
     set(TEST_BIN $<TARGET_FILE:MiniHostTests>)
