@@ -454,16 +454,17 @@ private:
         midi.addEvent (MidiMessage::noteOn (1, 64, (uint8) 100), 0);
         seq.processBlock (audio, midi);
 
+        const auto describe = [] (const MidiMessage& m)
+        {
+            if (m.isNoteOff())     return "off " + String (m.getNoteNumber());
+            if (m.isAllNotesOff()) return String ("allNotesOff");
+            if (m.isMidiStop())    return String ("stop");
+            if (m.isNoteOn())      return "on " + String (m.getNoteNumber());
+            return m.getDescription();
+        };
         StringArray order;
         for (const auto meta : midi)
-        {
-            const auto m = meta.getMessage();
-            order.add (String (meta.samplePosition) + ":"
-                       + (m.isNoteOff() ? "off " + String (m.getNoteNumber())
-                          : m.isAllNotesOff() ? String ("allNotesOff")
-                          : m.isMidiStop() ? String ("stop")
-                          : m.isNoteOn() ? "on " + String (m.getNoteNumber()) : m.getDescription()));
-        }
+            order.add (String (meta.samplePosition) + ":" + describe (meta.getMessage()));
         expectEquals (order.joinIntoString (", "), String ("0:off 60, 0:allNotesOff, 0:stop, 0:on 64"));
     }
 
