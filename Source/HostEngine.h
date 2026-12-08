@@ -1,13 +1,17 @@
 #pragma once
 
 #include <juce_audio_utils/juce_audio_utils.h>
-#include "StepSequencer.h"
 #include "PluginScanner.h"
 #include "SampleGuard.h"
-#include "Transport.h"
-#include "Metronome.h"
+#include "SimpleSequence.h"
+#include "Pattern.h"
 #include "PatternEditor.h"
 #include "Realtime.h"
+
+// Held by pointer, so a change to one of their headers rebuilds only the files that use them
+class StepSequencer;
+class Transport;
+class Metronome;
 
 // The audio side of MiniHost: the device, the known plugins and this graph:
 //

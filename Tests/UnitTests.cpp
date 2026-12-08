@@ -9,6 +9,9 @@
 #include "Transport.h"
 #include "V1Session.h"
 #include "SequencerCapture.h"
+#include "PatternPlayer.h"
+#include "SimplePlayer.h"
+#include "Metronome.h"
 
 using namespace juce;
 using namespace capture;

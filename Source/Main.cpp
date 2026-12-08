@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 #include "Log.h"
+#include "StepSequencer.h"
 #include <unistd.h>
 
 // Command line:

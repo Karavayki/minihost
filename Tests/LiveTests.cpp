@@ -7,6 +7,8 @@
 #include "TapTempo.h"
 #include "LiveRecorder.h"
 #include "KeyboardQueue.h"
+#include "StepSequencer.h"
+#include "Transport.h"
 #include <thread>
 
 using namespace juce;

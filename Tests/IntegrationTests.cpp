@@ -4,6 +4,8 @@
 #include "HostEngine.h"
 #include "PluginScanner.h"
 #include "V1Session.h"
+#include "PatternPlayer.h"
+#include "StepSequencer.h"
 #include <algorithm>
 #include <sstream>
 

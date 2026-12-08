@@ -39,7 +39,7 @@ public:
 
     //==============================================================================
     // For the GUI tests
-    int getEditedPattern() const                     { return engine.sequencer().patternPlayer().requestedPattern.load(); }
+    int getEditedPattern() const;
     int getSelectedStep() const                      { return selectedStep; }
     int getShownPage() const                         { return page; }
     juce::Button& getStepButton (int i);

@@ -4,6 +4,10 @@
 #include "TestHelpers.h"
 #include "HostEngine.h"
 #include "MainComponent.h"
+#include "PatternPlayer.h"
+#include "Metronome.h"
+#include "StepSequencer.h"
+#include "Transport.h"
 #include <algorithm>
 
 using namespace juce;

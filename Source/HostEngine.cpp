@@ -3,6 +3,11 @@
 #include "Log.h"
 #include "SessionValues.h"
 #include "Tempo.h"
+#include "PatternPlayer.h"
+#include "SimplePlayer.h"
+#include "Metronome.h"
+#include "StepSequencer.h"
+#include "Transport.h"
 #include <algorithm>
 
 using namespace juce;

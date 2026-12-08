@@ -6,6 +6,7 @@
 #include "SequencerCapture.h"
 #include "SimpleSequence.h"
 #include "StepSequencer.h"
+#include "SimplePlayer.h"
 #include <algorithm>
 #include <map>
 #include <set>

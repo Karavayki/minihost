@@ -2,6 +2,8 @@
 #include "PluginListView.h"
 #include "Log.h"
 #include "Palette.h"
+#include "SimplePlayer.h"
+#include "StepSequencer.h"
 
 using namespace juce;
 

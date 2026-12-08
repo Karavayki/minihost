@@ -5,6 +5,8 @@
 #include <utility>
 #include "Log.h"
 #include "Palette.h"
+#include "PatternPlayer.h"
+#include "StepSequencer.h"
 
 using namespace juce;
 using namespace pattern;
@@ -966,4 +968,9 @@ void PatternView::resized()
     saveButton.setBounds (row.removeFromRight (78));
     row.removeFromRight (10);
     clipLabel.setBounds (row);
+}
+
+int PatternView::getEditedPattern() const
+{
+    return engine.sequencer().patternPlayer().requestedPattern.load();
 }

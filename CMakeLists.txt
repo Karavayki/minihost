@@ -72,6 +72,7 @@ set(MINIHOST_CORE_SOURCES
     Source/MainComponent.cpp
     Source/PluginListView.cpp
     Source/SimpleSequence.cpp
+    Source/StepSequencer.cpp
     Source/SimplePlayer.cpp
     Source/Pattern.cpp
     Source/PatternPlayer.cpp

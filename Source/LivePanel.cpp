@@ -1,6 +1,10 @@
 #include "LivePanel.h"
 #include "Log.h"
 #include "Palette.h"
+#include "PatternPlayer.h"
+#include "Metronome.h"
+#include "StepSequencer.h"
+#include "Transport.h"
 
 using namespace juce;
 

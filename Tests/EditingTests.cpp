@@ -3,6 +3,8 @@
 #include "TestHelpers.h"
 #include "HostEngine.h"
 #include "TempoSlider.h"
+#include "PatternPlayer.h"
+#include "StepSequencer.h"
 
 using namespace juce;
 using namespace pattern;

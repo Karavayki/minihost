@@ -369,7 +369,7 @@ is MiniHost's, while plugins leak at exit in ways LeakSanitizer can't attribute.
 
 | Path | What it does |
 |---|---|
-| `Source/StepSequencer.h` | The sequencer node: MIDI clock, Play and Stop; hands notes over to the active player |
+| `Source/StepSequencer.*` | The sequencer node: MIDI clock, Play and Stop; hands notes over to the active player |
 | `Source/SimpleSequence.*` | The Simple sequencer's data: steps, length, direction, step length, the step order, save and load |
 | `Source/SimplePlayer.*` | Plays the Simple sequencer on the audio thread: rests, skips, gate lengths, slides and jumps |
 | `Source/SimpleView.*` | The Simple sequencer's screen |
