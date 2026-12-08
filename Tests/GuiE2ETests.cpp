@@ -116,6 +116,7 @@ private:
     bool scanPlugins()
     {
         beginTest ("Scan plugins runs in the background without blocking the UI");
+        const int failuresBefore = testutil::numFailuresSoFar();
         auto& ui = *window->content;
         testutil::PumpStats scanStats;
         ui.getScanButton().triggerClick();
@@ -139,7 +140,11 @@ private:
         expect (engine->getScanStatus().contains ("Scan finished"), engine->getScanStatus());
         expect (engine->knownPlugins.getNumTypes() > 0, "plugins found");
         testutil::mergeStats (overall, scanStats);
-        engine->getOptions().dataDir.getChildFile ("settings.xml").copyFileTo (testutil::savedScan()); // for quick runs
+        // For quick runs, but only a scan that met every expectation above is worth reusing
+        if (testutil::numFailuresSoFar() == failuresBefore)
+            engine->getOptions().dataDir.getChildFile ("settings.xml").copyFileTo (testutil::savedScan());
+        else
+            logMessage ("    the scan failed checks, so its plugin list is not saved for quick runs");
         return pickPlugins();
     }
 

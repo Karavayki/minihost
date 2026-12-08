@@ -213,8 +213,9 @@ if(MINIHOST_BUILD_TESTS)
     # Outer limits only: the test runner gives up on a stuck test section after 240 s,
     # and on a UI frozen for 30 s during the GUI test.
     set_tests_properties(unit        PROPERTIES TIMEOUT 120 LABELS unit)
-    set_tests_properties(integration PROPERTIES TIMEOUT 900 LABELS integration)
-    set_tests_properties(gui_e2e     PROPERTIES TIMEOUT 600 LABELS gui RUN_SERIAL TRUE)
+    # Exit code 77 is a quick run that passed but skipped the scans: ctest shows "Skipped"
+    set_tests_properties(integration PROPERTIES TIMEOUT 900 LABELS integration SKIP_RETURN_CODE 77)
+    set_tests_properties(gui_e2e     PROPERTIES TIMEOUT 600 LABELS gui RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
     set_tests_properties(app_smoke   PROPERTIES TIMEOUT 120 LABELS smoke RUN_SERIAL TRUE DEPENDS gui_e2e SKIP_RETURN_CODE 77)
 
     # Under AddressSanitizer, only the unit suite checks for leaks. The integration suite loads

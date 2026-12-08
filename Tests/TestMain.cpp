@@ -2,7 +2,8 @@
 //
 //   MiniHostTests [--category unit|integration|gui] [--out <dir>] [--section-timeout <seconds>]
 //
-// Exits with 0 when every check passed. The full log, including the helper
+// Exits with 0 when every check passed, and with 77 (ctest's "skipped") when they did but quick
+// mode left part of the run out. The full log, including the helper
 // processes' logs, goes to <out>/tests.log; results and failures go to stdout.
 // Like the app, this binary also acts as the scan and validation helper.
 
@@ -18,6 +19,25 @@ File& testutil::outDir()
 {
     static File dir = File::getSpecialLocation (File::tempDirectory).getChildFile ("minihost-tests");
     return dir;
+}
+
+namespace
+{
+    UnitTestRunner* currentRunner = nullptr;
+    StringArray partialRuns;
+}
+
+int testutil::numFailuresSoFar()
+{
+    int failures = 0;
+    for (int i = 0; currentRunner != nullptr && i < currentRunner->getNumResults(); ++i)
+        failures += currentRunner->getResult (i)->failures;
+    return failures;
+}
+
+void testutil::notePartialRun (const String& what)
+{
+    partialRuns.add (what);
 }
 
 namespace
@@ -138,6 +158,7 @@ int main (int argc, char* argv[])
     Runner runner (watchdog);
     runner.setAssertOnFailure (false);
     runner.setPassesAreLogged (false);
+    currentRunner = &runner;
 
     if (category.isEmpty())
         runner.runAllTests();
@@ -163,6 +184,18 @@ int main (int argc, char* argv[])
               << "log: " << logFile.getFullPathName() << "\n";
 
     mlog::info ("test: done, " + String (passed) + " passed, " + String (failed) + " failed");
+
+    // Everything that ran passed, but not everything ran: ctest shows 77 as "Skipped"
+    const bool partial = failed == 0 && ! partialRuns.isEmpty();
+    if (partial)
+    {
+        std::cout << "===== partial run, so not reported as a pass =====\n";
+        for (const auto& what : partialRuns)
+            std::cout << "  skipped: " << what << "\n";
+        mlog::info ("test: partial run, exiting 77");
+    }
+
     mlog::shutdown();
-    return failed == 0 && runner.getNumResults() > 0 ? 0 : 1;
+    currentRunner = nullptr;
+    return runner.getNumResults() == 0 || failed > 0 ? 1 : partial ? 77 : 0;
 }

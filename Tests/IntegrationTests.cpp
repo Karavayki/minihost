@@ -188,6 +188,7 @@ private:
     void scanEverything()
     {
         beginTest ("a full scan of this machine finds plugins, rejects the broken fixtures and saves at once");
+        const int failuresBefore = testutil::numFailuresSoFar();
         HostEngine engine (offline (scanDir));
         testutil::PumpStats stats;
         const auto start = Time::getMillisecondCounter();
@@ -225,7 +226,11 @@ private:
         for (const auto& r : engine.getRejected().getAll())
             logMessage ("    rejected " + r.format + " '" + r.name + "': " + r.reason);
 
-        scanDir.getChildFile ("settings.xml").copyFileTo (testutil::savedScan()); // for quick runs
+        // For quick runs, but only a scan that met every expectation above is worth reusing
+        if (testutil::numFailuresSoFar() == failuresBefore)
+            scanDir.getChildFile ("settings.xml").copyFileTo (testutil::savedScan());
+        else
+            logMessage ("    the scan failed checks, so its plugin list is not saved for quick runs");
     }
 
     void restartWithoutScanning()
@@ -242,19 +247,29 @@ private:
         HostEngine engine (offline (scanDir));
         const int rejectedBefore = engine.getRejected().size();
 
-        const auto start = Time::getMillisecondCounter();
+        // A retest would end in the same verdict, so the list and the timing can't tell. The
+        // log can: a helper logs "validate: <format> '<name>'" for each plugin it tests.
+        const auto testingLog = [] { return testutil::outDir().getChildFile ("tests.log").loadFileAsString(); };
+        const auto fixtures = { "MiniHost Test Crash", "MiniHost Test Hang", "MiniHost Test NaN" };
+
+        const auto logLength = testingLog().length();
         engine.startScan();
         expect (waitForScan (engine, 300000), "rescan finished");
-        const auto took = (int) (Time::getMillisecondCounter() - start);
+        const auto rescanLog = testingLog().substring (logLength);
         expectEquals (engine.getRejected().size(), rejectedBefore);
         expectEquals (engine.knownPlugins.getNumTypes(), expectedUsable);
-        expect (took < testutil::timeLimitMs (30000), "rescan took " + String (took) + " ms");
+        for (const auto* fixture : fixtures)
+            expect (! rescanLog.contains (String ("'") + fixture + "'"), String (fixture) + " was tested again by the rescan");
 
+        const auto clearedAt = testingLog().length();
         engine.clearRejected();
         expectEquals (engine.getRejected().size(), 0);
         engine.startScan();
         expect (waitForScan (engine, 300000), "scan after clearing finished");
         expect (engine.getRejected().size() >= 3, "fixtures rejected again: " + String (engine.getRejected().size()));
+        const auto clearedLog = testingLog().substring (clearedAt);
+        for (const auto* fixture : fixtures)
+            expect (clearedLog.contains (String ("'") + fixture + "'"), String (fixture) + " was tested after the list was cleared");
     }
 
     void compareParallelValidation()

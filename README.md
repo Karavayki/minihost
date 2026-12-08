@@ -260,9 +260,12 @@ down to about a minute and a half:
 MINIHOST_QUICK_TESTS=1 ctest --output-on-failure --stop-on-failure
 ```
 
-A quick run scans anyway if no list is saved yet, or if a plugin folder changed after
-the list was saved. Run the full suites before a release, and after changing the scanner
-or plugin loading.
+A quick run scans anyway if no list is saved yet, or if anything in a plugin folder (the
+usual ones, and those in `VST3_PATH` and `LV2_PATH`) changed after the list was saved. A
+suite saves its list only when its own scan checks passed. Because a quick run leaves
+checks out, ctest shows `integration` and `gui_e2e` as "Skipped" when they pass, never as
+"Passed". Run the full suites before a release, and after changing the scanner or plugin
+loading.
 
 | Suite | What it covers |
 |---|---|

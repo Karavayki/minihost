@@ -20,6 +20,14 @@ namespace testutil
     // This run's output folder (set with --out)
     juce::File& outDir();
 
+    // The checks that have failed so far in this run, so a section can tell whether its own
+    // expectations held before it saves anything for later runs
+    int numFailuresSoFar();
+
+    // A run that skipped part of itself, as quick mode does, says what it skipped here. The
+    // runner then exits 77 if everything else passed, and ctest shows "Skipped", not "Passed".
+    void notePartialRun (const juce::String& what);
+
     // An empty folder inside outDir()
     inline juce::File freshDir (const juce::String& name)
     {
@@ -154,7 +162,33 @@ namespace testutil
         return outDir().getChildFile ("last-full-scan.xml");
     }
 
-    // True if a quick run should skip the scans, and says so in the log
+    // The newest change anywhere under a plugin folder: a plugin installed, removed or
+    // replaced, even inside a bundle, where only the files below it change
+    inline juce::Time newestChange (const juce::File& folder)
+    {
+        auto newest = folder.getLastModificationTime();
+        for (const auto& entry : juce::RangedDirectoryIterator (folder, true, "*", juce::File::findFilesAndDirectories))
+            newest = juce::jmax (newest, entry.getModificationTime());
+        return newest;
+    }
+
+    // The folders the scanner looks in: the usual ones, and any that the VST3_PATH and
+    // LV2_PATH variables add
+    inline juce::Array<juce::File> pluginFolders()
+    {
+        const auto home = juce::File::getSpecialLocation (juce::File::userHomeDirectory);
+        juce::Array<juce::File> folders { home.getChildFile (".vst3"), home.getChildFile (".lv2"), juce::File ("/usr/lib/vst3"),
+                                          juce::File ("/usr/lib/lv2"), juce::File ("/usr/local/lib/vst3"),
+                                          juce::File ("/usr/local/lib/lv2") };
+        for (const auto* variable : { "VST3_PATH", "LV2_PATH" })
+            for (const auto& path : juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable (variable, ""), ":", ""))
+                if (path.isNotEmpty())
+                    folders.addIfNotAlreadyThere (juce::File (path));
+        return folders;
+    }
+
+    // True if a quick run should skip the scans. It says so in the log, and the run
+    // reports itself as partial, so ctest doesn't show it as a full pass.
     inline bool skipFullScan (juce::UnitTest& test)
     {
         if (! quickTests())
@@ -164,19 +198,17 @@ namespace testutil
             test.logMessage ("    MINIHOST_QUICK_TESTS is set, but no full scan has been saved yet: scanning");
             return false;
         }
-        // Installing or removing a plugin changes its folder's modification time
-        const auto home = juce::File::getSpecialLocation (juce::File::userHomeDirectory);
-        for (const auto& folder : { home.getChildFile (".vst3"), home.getChildFile (".lv2"),
-                                    juce::File ("/usr/lib/vst3"), juce::File ("/usr/lib/lv2"),
-                                    juce::File ("/usr/local/lib/vst3"), juce::File ("/usr/local/lib/lv2") })
-            if (folder.isDirectory() && folder.getLastModificationTime() > savedScan().getLastModificationTime())
+        const auto savedAt = savedScan().getLastModificationTime();
+        for (const auto& folder : pluginFolders())
+            if (folder.isDirectory() && newestChange (folder) > savedAt)
             {
                 test.logMessage ("    MINIHOST_QUICK_TESTS is set, but " + folder.getFullPathName()
                                  + " changed after the last full scan: scanning");
                 return false;
             }
         test.logMessage ("    MINIHOST_QUICK_TESTS is set: using the plugin list from the last full scan ("
-                         + savedScan().getLastModificationTime().toString (true, true) + ")");
+                         + savedAt.toString (true, true) + ")");
+        notePartialRun (test.getName() + ": the scan and the scanner's own checks were skipped (quick mode)");
         return true;
     }
 
