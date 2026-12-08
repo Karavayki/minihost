@@ -607,7 +607,7 @@ private:
     }
 
     // Plays 16 Pattern steps and their MIDI clock; says what is wrong, or nothing
-    String patternAndClockProblem (double bpm, double rate, int block)
+    static String patternAndClockProblem (double bpm, double rate, int block)
     {
         StepSequencer seq; setTestPattern (seq);
         seq.mode = (int) StepSequencer::Mode::pattern;
@@ -660,7 +660,7 @@ private:
 
     // Asks for the Pattern sequencer in the first block that starts at or after 1.3 beats, and says
     // what is wrong with where it started, or nothing
-    String switchProblem (double bpm, double rate, int block)
+    static String switchProblem (double bpm, double rate, int block)
     {
         StepSequencer seq; setTestPattern (seq);
         seq.bpm = bpm;
