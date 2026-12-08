@@ -120,6 +120,7 @@ public:
         midiClockCanBeOff();
         countersCount();
         tempoChangeKeepsStepsOnTheClock();
+        stopBlockOrder();
         modeSwitchWaitsForTheBeat();
         nothingPlaysBeforeTheTransportStarts();
     }
@@ -428,6 +429,41 @@ private:
             return 500;
         });
         expectNotesOnSixteenthTicks (events, "120 to 100 BPM");
+
+        // The change applies from the block at 2000: ticks 1000 apart until then, 1200 after
+        const auto clocks = only (Event::clock, events);
+        expectEquals ((int) clocks.size(), 81, "2 ticks at 120 BPM, then 79 at 100 BPM before sample 96000");
+        for (size_t i = 0; i < clocks.size(); ++i)
+            expectEquals ((int) clocks[i].position, i < 2 ? (int) i * 1000 : 2000 + ((int) i - 2) * 1200,
+                          "tick " + String ((int) i));
+    }
+
+    void stopBlockOrder()
+    {
+        beginTest ("the stop block: the sequencer's note-off, All Notes Off, then Stop, all at sample 0, before a live note");
+        StepSequencer seq;
+        setTestPattern (seq, allGatesOn (testSequence()));
+        seq.prepareToPlay (48000.0, 512);
+        AudioBuffer<float> audio (2, 512);
+        auto midi = testutil::presizedMidiBuffer();
+        seq.playing = true;
+        seq.processBlock (audio, midi); // the first step's note is sounding
+        seq.playing = false;
+        midi.clear();
+        midi.addEvent (MidiMessage::noteOn (1, 64, (uint8) 100), 0);
+        seq.processBlock (audio, midi);
+
+        StringArray order;
+        for (const auto meta : midi)
+        {
+            const auto m = meta.getMessage();
+            order.add (String (meta.samplePosition) + ":"
+                       + (m.isNoteOff() ? "off " + String (m.getNoteNumber())
+                          : m.isAllNotesOff() ? String ("allNotesOff")
+                          : m.isMidiStop() ? String ("stop")
+                          : m.isNoteOn() ? "on " + String (m.getNoteNumber()) : m.getDescription()));
+        }
+        expectEquals (order.joinIntoString (", "), String ("0:off 60, 0:allNotesOff, 0:stop, 0:on 64"));
     }
 
     void modeSwitchWaitsForTheBeat()
@@ -476,18 +512,25 @@ private:
         seq.processBlock (audio, midi);
         expect (midi.isEmpty(), "no note and no MIDI Start in the block the transport saw as stopped");
 
-        int64 before = 512, firstNote = -1;
+        int64 before = 512, firstNote = -1, firstStart = -1, firstTick = -1;
         while (firstNote < 0 && before < 200000)
         {
             transport.advance (512);
             midi.clear();
             seq.processBlock (audio, midi);
             for (const auto meta : midi)
-                if (meta.getMessage().isNoteOn() && firstNote < 0)
-                    firstNote = before + meta.samplePosition;
+            {
+                const auto m = meta.getMessage();
+                const auto keepFirst = [&] (int64& first) { if (first < 0) first = before + meta.samplePosition; };
+                if (m.isNoteOn())          keepFirst (firstNote);
+                else if (m.isMidiStart())  keepFirst (firstStart);
+                else if (m.isMidiClock())  keepFirst (firstTick);
+            }
             before += 512;
         }
         expectEquals ((int) firstNote, 512 + 96000, "the first note comes one bar (4 beats) after the count-in starts");
+        expectEquals ((int) firstStart, 512 + 96000, "MIDI Start goes out with the first note, not at the count-in");
+        expectEquals ((int) firstTick, 512 + 96000, "the first clock tick too");
     }
 };
 

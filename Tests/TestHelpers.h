@@ -140,13 +140,14 @@ namespace testutil
     // A wall-clock limit, stretched in sanitizer builds so it measures the code, not the sanitizer
     constexpr int timeLimitMs (int normalMs) { return sanitizedBuild() ? 3 * normalMs : normalMs; }
 
-    // MINIHOST_QUICK_TESTS set: the integration and GUI suites skip scanning every installed
+    // MINIHOST_QUICK_TESTS=1: the integration and GUI suites skip scanning every installed
     // plugin, which is most of their time, and use the plugin list the last full scan saved.
-    // With no saved list the full scan runs anyway. Run without it before a release, and
-    // after changing the scanner or plugin loading.
+    // Without a saved list, or with one older than the plugin folders, the full scan runs
+    // anyway. Run without it before a release, and after changing the scanner or plugin loading.
     inline bool quickTests()
     {
-        return juce::SystemStats::getEnvironmentVariable ("MINIHOST_QUICK_TESTS", "").isNotEmpty();
+        const auto value = juce::SystemStats::getEnvironmentVariable ("MINIHOST_QUICK_TESTS", "").trim();
+        return value.isNotEmpty() && value != "0" && ! value.equalsIgnoreCase ("false");
     }
 
     // Where a full scan saves its plugin list for quick runs, shared by the suites
@@ -165,6 +166,17 @@ namespace testutil
             test.logMessage ("    MINIHOST_QUICK_TESTS is set, but no full scan has been saved yet: scanning");
             return false;
         }
+        // Installing or removing a plugin changes its folder's modification time
+        const auto home = juce::File::getSpecialLocation (juce::File::userHomeDirectory);
+        for (const auto& folder : { home.getChildFile (".vst3"), home.getChildFile (".lv2"),
+                                    juce::File ("/usr/lib/vst3"), juce::File ("/usr/lib/lv2"),
+                                    juce::File ("/usr/local/lib/vst3"), juce::File ("/usr/local/lib/lv2") })
+            if (folder.isDirectory() && folder.getLastModificationTime() > savedScan().getLastModificationTime())
+            {
+                test.logMessage ("    MINIHOST_QUICK_TESTS is set, but " + folder.getFullPathName()
+                                 + " changed after the last full scan: scanning");
+                return false;
+            }
         test.logMessage ("    MINIHOST_QUICK_TESTS is set: using the plugin list from the last full scan ("
                          + savedScan().getLastModificationTime().toString (true, true) + ")");
         return true;

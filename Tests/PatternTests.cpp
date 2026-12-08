@@ -373,6 +373,7 @@ public:
         trigsPlayAndLoop();
         noteVelocityAndNoteOff();
         timingIsBlockSizeIndependent();
+        tempoChangeKeepsTheStepGrid();
         speedSetsStepLength();
         swingDelaysOddSteps();
         nudgeMovesTrigs();
@@ -454,6 +455,24 @@ private:
             const auto got = rig.run (200000, nextBlockSize);
             expect (got == expected, "blocks of " + label + ": " + describe (got) + " vs " + describe (expected));
         }
+    }
+
+    void tempoChangeKeepsTheStepGrid()
+    {
+        beginTest ("a tempo change part-way through keeps the steps counted, and the rest play at the new tempo");
+        Rig rig;
+        for (const int step : { 0, 4, 8, 12 })
+            rig.trig (0, step);
+        rig.start();
+        int64 done = 0;
+        const auto times = onTimes (rig.run (90000, [&]
+        {
+            if (done == 12000)
+                rig.tempo = 100.0; // at step 2: 6000 samples a step until here, 7200 after
+            done += 500;
+            return 500;
+        }));
+        expect (times == std::vector<int64> { 0, 26400, 55200, 84000 }, "note times");
     }
 
     void speedSetsStepLength()

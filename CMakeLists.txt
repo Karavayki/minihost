@@ -215,7 +215,7 @@ if(MINIHOST_BUILD_TESTS)
     set_tests_properties(unit        PROPERTIES TIMEOUT 120 LABELS unit)
     set_tests_properties(integration PROPERTIES TIMEOUT 900 LABELS integration)
     set_tests_properties(gui_e2e     PROPERTIES TIMEOUT 600 LABELS gui RUN_SERIAL TRUE)
-    set_tests_properties(app_smoke   PROPERTIES TIMEOUT 120 LABELS smoke RUN_SERIAL TRUE DEPENDS gui_e2e)
+    set_tests_properties(app_smoke   PROPERTIES TIMEOUT 120 LABELS smoke RUN_SERIAL TRUE DEPENDS gui_e2e SKIP_RETURN_CODE 77)
 
     # Under AddressSanitizer, only the unit suite checks for leaks. The integration suite loads
     # third-party plugins, which leak at exit in code LeakSanitizer can't attribute: plugin

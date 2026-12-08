@@ -259,7 +259,9 @@ scanner's own tests, which brings the four suites down to about a minute and a h
 MINIHOST_QUICK_TESTS=1 ctest --output-on-failure --stop-on-failure
 ```
 
-Run the full suites before a release, and after changing the scanner or plugin loading.
+A quick run scans anyway if no list is saved yet, or if a plugin folder changed after
+the list was saved. Run the full suites before a release, and after changing the scanner
+or plugin loading.
 
 | Suite | What it covers |
 |---|---|
@@ -287,8 +289,11 @@ Run the full suites before a release, and after changing the scanner or plugin l
   keyboard work.
 - Editing: copy, paste and clear on steps, pages and patterns, undo by repeating, and temp
   save and reload; program change selects patterns exactly at the change point.
-- Tempo: decimal tempos are shown, typed, stepped, saved and timed exactly; the play head
-  plugins read keeps its beat count through tempo changes.
+- Tempo: decimal tempos are shown, typed, stepped, saved and timed exactly; the MIDI
+  clock, both sequencers' steps and the play head plugins read keep their beat count
+  through tempo changes, including one during the count-in.
+- Stop: the sequencer's note-offs, All Notes Off and MIDI Stop go out in that order at the
+  first sample, before any live note.
 - Threads and sessions: the lock-free hand-overs keep their data whole and in order with
   two threads hammering them; sessions save and load, damaged values are repaired, and a
   session saved by MiniHost 1.0.0 opens and plays, then saves in the v2 format.
@@ -327,7 +332,8 @@ Run the full suites before a release, and after changing the scanner or plugin l
 The MiniHost 1.0.0 session in the integration and smoke tests uses Nekobi, from
 `dpf-plugins`, and ZamDelay and ZamComp, from `zam-plugins`. Without them the integration
 test fails. The smoke test loads them from the paths saved in the session, under
-`/usr/lib/vst3`, and skips that session if they aren't there.
+`/usr/lib/vst3`. If they aren't there, or the GUI test hasn't left its session, it skips
+those runs and ctest reports the smoke test as skipped, not passed.
 
 To run one suite and see every check:
 

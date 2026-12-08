@@ -85,6 +85,7 @@ if [ -f "$GUI_DATA/session.xml" ] && [ -f "$GUI_DATA/settings.xml" ]; then
     check_clean "run 3"
 else
     echo "== smoke 3 skipped: run the gui_e2e test first, it leaves a session with plugins"
+    skipped=1
 fi
 
 V1_SESSION="$(dirname "$0")/fixtures/session-v1.0.0.xml"
@@ -119,6 +120,12 @@ if [ -z "$missing" ]; then
     check_clean "run 5"
 else
     echo "== smoke 4 and 5 skipped: the MiniHost 1.0.0 session needs" $missing
+    skipped=1
 fi
 
+# ctest reports 77 as skipped, so a partial run never shows as a pass
+if [ "${skipped:-0}" -eq 1 ]; then
+    echo "SMOKE PASS, WITH SKIPS"
+    exit 77
+fi
 echo "SMOKE PASS"
