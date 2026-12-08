@@ -18,6 +18,14 @@ StepSequencer::~StepSequencer() = default;
 SimplePlayer& StepSequencer::simplePlayer()   { return *simpleSequencer; }
 PatternPlayer& StepSequencer::patternPlayer() { return *patternSequencer; }
 
+void StepSequencer::play()
+{
+    if (mode.load() == (int) Mode::pattern)
+        if (const double patternTempo = patternSequencer->startingTempo(); patternTempo > 0.0)
+            bpm = tempo::clamp (patternTempo);
+    playing = true;
+}
+
 //==============================================================================
 void StepSequencer::prepareToPlay (double newSampleRate, int)
 {

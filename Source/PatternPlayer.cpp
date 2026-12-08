@@ -42,7 +42,17 @@ PatternPlayer::PatternPlayer (std::atomic<double>& t, const std::atomic<int>& s,
 
 void PatternPlayer::setProject (const Project& p)
 {
+    for (size_t i = 0; i < p.patterns.size(); ++i)
+        patternTempos[i] = p.patterns[i].bpm;
+    firstInChain = p.chain.empty() ? -1 : p.chain.front();
     project.publish (std::make_unique<Project> (p));
+}
+
+double PatternPlayer::startingTempo() const
+{
+    const int chained = firstInChain.load();
+    const int first = chained >= 0 ? chained : requestedPattern.load(); // as start() picks it
+    return patternTempos[(size_t) jlimit (0, numPatterns - 1, first)].load();
 }
 
 void PatternPlayer::prepare (double newSampleRate)

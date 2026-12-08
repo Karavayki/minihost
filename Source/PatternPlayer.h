@@ -32,6 +32,10 @@ public:
     std::atomic<int> requestedPattern { 0 };
     std::atomic<bool> fill { false };
 
+    // Message thread: the tempo of the pattern Play would start, or 0 when that pattern keeps the
+    // current tempo. Setting it before Play puts the pattern's tempo in the first block.
+    double startingTempo() const;
+
     // State for the GUI, written by the audio thread
     std::atomic<int> playingPattern { 0 };
     std::atomic<int> currentStep { -1 };
@@ -79,6 +83,8 @@ private:
     std::atomic<juce::uint64>& notesSent;
 
     SnapshotSlot<pattern::Project> project;
+    std::array<std::atomic<double>, pattern::numPatterns> patternTempos {}; // each pattern's bpm, for startingTempo()
+    std::atomic<int> firstInChain { -1 };                                  // -1 when there is no chain
     const pattern::Project* playing = nullptr; // the copy used for this block
 
     double sampleRate = 44100.0;

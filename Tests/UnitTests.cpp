@@ -123,6 +123,7 @@ public:
         stopBlockOrder();
         modeSwitchWaitsForTheBeat();
         modeSwitchLandsOnABeatBetweenSamples();
+        patternTempoHoldsFromTheFirstBlock();
         nothingPlaysBeforeTheTransportStarts();
     }
 
@@ -524,6 +525,37 @@ private:
         expect (first != ons.end(), "the Pattern sequencer plays");
         if (first != ons.end())
             expectEquals ((int) first->position, 82688, "its first step is at the first sample of the next beat");
+    }
+
+    void patternTempoHoldsFromTheFirstBlock()
+    {
+        beginTest ("a pattern with its own tempo plays at it from the first block, at any buffer size");
+        // The GUI's tempo is 60 BPM; pattern A01 says 120, where a sixteenth is 6000 samples
+        for (const int block : { 64, 512, 4096 })
+        {
+            StepSequencer seq; setTestPattern (seq);
+            Transport transport (seq);
+            transport.setSampleRate (48000.0);
+            seq.setTimeline (&transport);
+            seq.bpm = 60.0;
+            seq.mode = (int) StepSequencer::Mode::pattern;
+            pattern::Project project;
+            project.patterns[0].bpm = 120.0;
+            for (const int step : { 0, 1, 2 })
+            {
+                project.patterns[0].trigs[(size_t) step].on = true;
+                project.patterns[0].trigs[(size_t) step].note = 60 + step;
+            }
+            seq.patternPlayer().setProject (project);
+            seq.play();
+
+            const auto ons = only (Event::on, render (seq, 24000, blocksOf (block, transport)));
+            StringArray got;
+            for (const auto& e : ons)
+                got.add (String (e.position));
+            expectEquals (got.joinIntoString (" "), String ("0 6000 12000"), "note positions with blocks of " + String (block));
+            expectEquals (seq.bpm.load(), 120.0, "the tempo is the pattern's");
+        }
     }
 
     void nothingPlaysBeforeTheTransportStarts()

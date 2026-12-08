@@ -113,7 +113,10 @@ void MainComponent::setPlaying (bool shouldPlay)
 {
     if (! shouldPlay)
         engine.sequencer().simplePlayer().jumpTo = SimplePlayer::noJump; // a jump not yet taken doesn't carry over
-    engine.sequencer().playing = shouldPlay;
+    if (shouldPlay)
+        engine.sequencer().play();
+    else
+        engine.sequencer().playing = false;
     playButton.setButtonText (shouldPlay ? "Stop" : "Play");
     mlog::info (String ("ui: ") + (shouldPlay ? "play" : "stop") + ", " + engine.getAudioStatus());
 

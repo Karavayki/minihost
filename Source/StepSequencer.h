@@ -47,6 +47,10 @@ public:
     // MIDI Start, Stop and Clock (24 ticks per beat) to the synth, for synths that sync to MIDI clock
     std::atomic<bool> sendMidiClock { true };
 
+    // Message thread: starts playing. If the Pattern sequencer will start a pattern with its own
+    // tempo, the tempo is set first, so the transport latches it for the very first block.
+    void play();
+
     // Live playing and recording
     std::atomic<bool> quantizeRecording { false };  // record live notes on the grid, without nudge
     std::atomic<bool> keysEnabled { true };         // the computer keyboard plays the synth
