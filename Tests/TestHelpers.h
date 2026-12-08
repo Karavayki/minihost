@@ -121,6 +121,36 @@ namespace testutil
     // Set by the sanitizer and coverage test presets: tests that would try every installed
     // plugin use only the preferred ones, so a third-party plugin's own crash or leak doesn't
     // fail a run that checks MiniHost's code
+    // MINIHOST_QUICK_TESTS set: the integration and GUI suites skip scanning every installed
+    // plugin, which is most of their time, and use the plugin list the last full scan saved.
+    // With no saved list the full scan runs anyway. Run without it before a release, and
+    // after changing the scanner or plugin loading.
+    inline bool quickTests()
+    {
+        return juce::SystemStats::getEnvironmentVariable ("MINIHOST_QUICK_TESTS", "").isNotEmpty();
+    }
+
+    // Where a full scan saves its plugin list for quick runs, shared by the suites
+    inline juce::File savedScan()
+    {
+        return outDir().getParentDirectory().getChildFile ("last-full-scan.xml");
+    }
+
+    // True if a quick run should skip the scans, and says so in the log
+    inline bool skipFullScan (juce::UnitTest& test)
+    {
+        if (! quickTests())
+            return false;
+        if (! savedScan().existsAsFile())
+        {
+            test.logMessage ("    MINIHOST_QUICK_TESTS is set, but no full scan has been saved yet: scanning");
+            return false;
+        }
+        test.logMessage ("    MINIHOST_QUICK_TESTS is set: using the plugin list from the last full scan ("
+                         + savedScan().getLastModificationTime().toString (true, true) + ")");
+        return true;
+    }
+
     inline bool knownGoodPluginsOnly()
     {
         return juce::SystemStats::getEnvironmentVariable ("MINIHOST_KNOWN_GOOD_PLUGINS_ONLY", "").isNotEmpty();

@@ -93,11 +93,16 @@ public:
         scanHangingPlugin();
         scanInBackground();
         quitDuringScan();
-        scanEverything();
-        restartWithoutScanning();
-        rescanSkipsRejected();
-        compareParallelValidation();
-        playEveryPlugin();
+        if (testutil::skipFullScan (*this))
+            testutil::savedScan().copyFileTo (scanDir.getChildFile ("settings.xml"));
+        else
+        {
+            scanEverything();
+            restartWithoutScanning();
+            rescanSkipsRejected();
+            compareParallelValidation();
+            playEveryPlugin();
+        }
         containNaN();
         playSynthAndEffects();
         playSimpleSequence();
@@ -217,6 +222,8 @@ private:
 
         for (const auto& r : engine.getRejected().getAll())
             logMessage ("    rejected " + r.format + " '" + r.name + "': " + r.reason);
+
+        scanDir.getChildFile ("settings.xml").copyFileTo (testutil::savedScan()); // for quick runs
     }
 
     void restartWithoutScanning()

@@ -59,12 +59,15 @@ public:
 
         HostEngine::Options options;
         options.dataDir = testutil::freshDir ("gui-data");
+        const bool quick = testutil::skipFullScan (*this);
+        if (quick)
+            testutil::savedScan().copyFileTo (options.dataDir.getChildFile ("settings.xml"));
         engine = std::make_unique<HostEngine> (options);
         window = std::make_unique<TestWindow> (*engine);
         mlog::resetStallCount();
 
         // One user story, told in order: each chapter starts where the one before left the app
-        if (openWindow() && scanPlugins())
+        if (openWindow() && (quick ? pickPlugins() : scanPlugins()))
         {
             loadPlugins();
             playSimpleSequencer();
@@ -132,7 +135,14 @@ private:
         expect (engine->getScanStatus().contains ("Scan finished"), engine->getScanStatus());
         expect (engine->knownPlugins.getNumTypes() > 0, "plugins found");
         testutil::mergeStats (overall, scanStats);
+        engine->getOptions().dataDir.getChildFile ("settings.xml").copyFileTo (testutil::savedScan()); // for quick runs
+        return pickPlugins();
+    }
 
+    // The synth and effects the later chapters use
+    bool pickPlugins()
+    {
+        beginTest ("a synth and effects are available");
         const auto foundSynth = testutil::pickPlugin (engine->knownPlugins, true, testutil::preferredSynths());
         delay = testutil::pickPlugin (engine->knownPlugins, false, { "ZamDelay" });
         reverb = testutil::pickPlugin (engine->knownPlugins, false, { "ZamVerb" });

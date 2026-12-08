@@ -247,6 +247,16 @@ The four suites take about four minutes together. The GUI test opens a
 MiniHost window for about a minute. That window ignores your mouse and keyboard, so you
 can keep working.
 
+Most of that time goes on scanning every installed plugin. Once a full run has saved its
+plugin list (`build/test-output/last-full-scan.xml`), a quick run reuses it and skips the
+scanner's own tests, which brings the four suites down to about a minute and a half:
+
+```bash
+MINIHOST_QUICK_TESTS=1 ctest --output-on-failure --stop-on-failure
+```
+
+Run the full suites before a release, and after changing the scanner or plugin loading.
+
 | Suite | What it covers |
 |---|---|
 | `unit` | Both sequencers, the transport, sessions and the lock-free hand-overs, with no audio device |
