@@ -126,6 +126,7 @@ public:
         patternStepsAndClockAreExactEverywhere();
         modeSwitchIsOnTheNextBeatEverywhere();
         patternTempoHoldsFromTheFirstBlock();
+        patternSpeedChangeKeepsThePosition();
         emptyBlocksAndOutOfRangePatternTempos();
         nothingPlaysBeforeTheTransportStarts();
     }
@@ -699,6 +700,40 @@ private:
         expectEquals (wrong, 0, "combinations where the switch missed its beat");
     }
 
+    void patternSpeedChangeKeepsThePosition()
+    {
+        beginTest ("a Pattern speed change while playing applies from there on, without moving the position");
+        // Sixteenths are 6000 samples at 120 BPM. At 9000, a step and a half in, the speed doubles
+        // (3000 per step): the next step is half a step later at the new rate, and the rest follow.
+        StepSequencer seq; setTestPattern (seq);
+        seq.mode = (int) StepSequencer::Mode::pattern;
+        pattern::Project project;
+        for (auto& trig : project.patterns[0].trigs)
+        {
+            trig.on = true;
+            trig.note = 40;
+        }
+        project.patterns[0].speedIndex = 4; // 1x
+        seq.patternPlayer().setProject (project);
+        seq.playing = true;
+
+        int64 done = 0;
+        const auto ons = only (Event::on, render (seq, 18000, [&]
+        {
+            if (done == 9000)
+            {
+                project.patterns[0].speedIndex = 6; // 2x
+                seq.patternPlayer().setProject (project);
+            }
+            done += 500;
+            return 500;
+        }));
+        StringArray got;
+        for (const auto& e : ons)
+            got.add (String (e.position));
+        expectEquals (got.joinIntoString (" "), String ("0 6000 10500 13500 16500"), "step positions around the speed change");
+    }
+
     void nothingPlaysBeforeTheTransportStarts()
     {
         beginTest ("Play pressed between the transport and the sequencer waits for the count-in");
@@ -1031,23 +1066,31 @@ public:
         }
 
         beginTest ("a tempo change at a block start keeps the beats counted so far");
-        grid.prepare (48000.0);
-        grid.start();
-        grid.beginBlock (120.0);
-        grid.endBlock (12000);   // half a beat
-        grid.beginBlock (60.0);  // one beat is now 48000 samples
-        expectWithinAbsoluteError (grid.beatsAt (12000), 0.5, 1e-12);
-        expectEquals ((int) grid.sampleAt (1.0), 12000 + 24000);
-
-        beginTest ("a tempo that isn't a number, or is out of range, is clamped");
-        for (const double bad : { std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(), -5.0 })
         {
-            grid.start();
-            grid.beginBlock (bad);
-            expect (grid.sampleAt (1.0) > 0 && grid.sampleAt (1.0) <= (int64) (48000.0 * 60.0 / tempo::slowest),
-                    "beat 1 at a sane sample for " + String (bad));
+            BeatGrid g;
+            g.prepare (48000.0);
+            g.start();
+            g.beginBlock (120.0);
+            g.endBlock (12000);   // half a beat
+            g.beginBlock (60.0);  // one beat is now 48000 samples
+            expectWithinAbsoluteError (g.beatsAt (12000), 0.5, 1e-12);
+            expectEquals ((int) g.sampleAt (1.0), 12000 + 24000);
+        }
+
+        beginTest ("a tempo that isn't a number, or is out of range, gives exactly the clamped tempo's beats");
+        for (const double bad : { std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(), -5.0, 0.0, 1000.0 })
+        {
+            BeatGrid g;
+            g.prepare (48000.0);
+            g.start();
+            g.beginBlock (bad);
+            const double clamped = tempo::clamp (bad);
+            expect (clamped >= tempo::slowest && clamped <= tempo::fastest, "the clamp of " + String (bad) + " is a tempo: " + String (clamped));
+            expectEquals ((int) g.sampleAt (1.0), (int) std::ceil (48000.0 * 60.0 / clamped - 1e-6),
+                          "beat 1 for " + String (bad) + ", clamped to " + String (clamped) + " BPM");
         }
         expectEquals (tempo::clamp (std::numeric_limits<double>::quiet_NaN()), tempo::standard);
+        expectEquals (tempo::clamp (std::numeric_limits<double>::infinity()), tempo::standard, "not a finite number: the standard tempo");
         expectEquals (tempo::clamp (1000.0), tempo::fastest);
         expectEquals (tempo::clamp (1.0), tempo::slowest);
 

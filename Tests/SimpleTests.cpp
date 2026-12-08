@@ -269,6 +269,7 @@ public:
         slides();
         stepLengths();
         stepLengthChangeStaysOnTheBeat();
+        stepLengthChangeEdgeCases();
         constantTempoNeverSkipsAStep();
         stepsAreExactAtEveryTempoRateAndBlockSize();
         velocityAndGateAreKeptInRange();
@@ -522,6 +523,50 @@ private:
         logMessage ("    " + String (cases) + " combinations, " + String (wrong) + " wrong");
         expectEquals (cases, 3 * 12 * 3 * 5, "the grid was run in full");
         expectEquals (wrong, 0, "combinations with a step off its sample");
+    }
+
+    void stepLengthChangeEdgeCases()
+    {
+        beginTest ("a step length change on a grid point keeps that step, and one during a note lets the note end on time");
+        // Sixteenths, then eighths from exactly sample 12000, where a sixteenth step is due and an eighth one is too
+        {
+            StepSequencer seq;
+            play (seq, steps (8));
+            auto eighths = steps (8);
+            eighths.resolution = simple::Resolution::eighth;
+            int64 done = 0;
+            const auto ons = only (Event::on, render (seq, 40000, [&]
+            {
+                if (done == 12000)
+                    seq.simplePlayer().setSequence (eighths);
+                done += 500;
+                return 500;
+            }));
+            StringArray got;
+            for (const auto& e : ons)
+                got.add (String (e.position));
+            expectEquals (got.joinIntoString (" "), String ("0 6000 12000 24000 36000"), "the step due at 12000 plays there, then eighths");
+        }
+
+        // A note sounding when the length changes ends where its own gate says, not on the new grid
+        {
+            StepSequencer seq;
+            auto sequence = steps (4);
+            sequence.steps[0].gateLength = 0.9; // off at 5400
+            play (seq, sequence);
+            auto quarters = sequence;
+            quarters.resolution = simple::Resolution::quarter;
+            int64 done = 0;
+            const auto events = render (seq, 30000, [&]
+            {
+                if (done == 3000)
+                    seq.simplePlayer().setSequence (quarters);
+                done += 500;
+                return 500;
+            });
+            expectEquals (notesIn (events), notesIn ({ on (0, 60), off (5400, 60), on (24000, 61) }),
+                          "the first note ends at 5400, the next quarter step starts at 24000");
+        }
     }
 
     void jumps()

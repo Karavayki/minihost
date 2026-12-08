@@ -66,7 +66,8 @@ run --quit-after 3; rc=$?
 grep -q "session: restored" "$LOG" || fail "run 2: the session wasn't restored"
 check_clean "run 2"
 
-if [ -f "$GUI_DATA/session.xml" ] && [ -f "$GUI_DATA/settings.xml" ]; then
+# The session must come from a GUI test run on this build, not an older one that is still lying around
+if [ -f "$GUI_DATA/session.xml" ] && [ -f "$GUI_DATA/settings.xml" ] && [ "$GUI_DATA/session.xml" -nt "$APP" ]; then
     echo "== smoke 3: real plugin session, all 16 Simple steps in Ping-pong, + autoplay"
     cp "$GUI_DATA/session.xml" "$GUI_DATA/settings.xml" "$OUT/"
     SIXTEEN='<SimpleSequence length="16" direction="pingPong"'
@@ -84,7 +85,7 @@ if [ -f "$GUI_DATA/session.xml" ] && [ -f "$GUI_DATA/settings.xml" ]; then
     check_played "run 3"
     check_clean "run 3"
 else
-    echo "== smoke 3 skipped: run the gui_e2e test first, it leaves a session with plugins"
+    echo "== smoke 3 skipped: run the gui_e2e test first, it leaves a session with plugins (and one older than the app is not used)"
     skipped=1
 fi
 

@@ -295,19 +295,27 @@ private:
         }
         expectEquals (sample.size(), 19, "16 plugins and 3 broken fixtures");
 
+        // What the run said it did: "validate: testing N plugins in M parallel helper processes"
+        String lanesSaid;
         auto runWith = [&] (int helpers, int& milliseconds)
         {
+            const auto logLength = testutil::outDir().getChildFile ("tests.log").loadFileAsString().length();
             PluginValidator::numHelpers = helpers;
             const auto start = Time::getMillisecondCounter();
             auto outcomes = PluginValidator::validate (sample, [] { return false; }, {});
             milliseconds = (int) (Time::getMillisecondCounter() - start);
             PluginValidator::numHelpers = 0;
+            const auto added = testutil::outDir().getChildFile ("tests.log").loadFileAsString().substring (logLength);
+            lanesSaid = added.fromFirstOccurrenceOf ("validate: testing ", false, false).fromFirstOccurrenceOf (" in ", false, false)
+                             .upToFirstOccurrenceOf (" parallel", false, false);
             return outcomes;
         };
 
         int oneMs = 0, fourMs = 0;
         const auto one = runWith (1, oneMs);
+        expectEquals (lanesSaid, String ("1"), "the first run used one helper");
         const auto four = runWith (4, fourMs);
+        expectEquals (lanesSaid, String ("4"), "the second run used four helpers at once");
         logMessage ("    1 helper: " + String (oneMs) + " ms, 4 helpers: " + String (fourMs) + " ms");
 
         expectEquals ((int) four.size(), sample.size(), "every plugin got a verdict");
@@ -318,7 +326,9 @@ private:
             const auto b = four.contains (id) ? four.at (id).status : String ("missing");
             expectEquals (b, a, d.name);
         }
-        expect (fourMs < oneMs, "parallel was faster");
+        // No comparison of the two times: the second run finds everything in the file cache and the
+        // machine may have two cores, so it says nothing about the helpers. The lane counts above
+        // are what shows the work was split.
     }
 
     void playEveryPlugin()
