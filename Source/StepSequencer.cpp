@@ -58,22 +58,7 @@ void StepSequencer::processBlock (juce::AudioBuffer<float>& audio, juce::MidiBuf
     if (! run)
     {
         if (wasPlaying)
-        {
-            // The sequencer's ends go first, so a live note at sample 0 isn't silenced by them
-            rendered.clear();
-            player().stop (rendered, channel);
-            rendered.addEvent (juce::MidiMessage::allNotesOff (channel), 0);
-            if (clock)
-                rendered.addEvent (juce::MidiMessage::midiStop(), 0);
-            rendered.addEvents (midi, 0, -1, 0);
-            // Copied back, not swapped: a swap would trade our reserved buffer for the
-            // graph's smaller one, and a busy block could then allocate
-            midi.clear();
-            midi.addEvents (rendered, 0, -1, 0);
-            wasPlaying = false;
-            currentStep = -1;
-            recorder.forgetHeldNotes();
-        }
+            stopPlaying (midi, channel, clock);
         return;
     }
 
@@ -81,32 +66,72 @@ void StepSequencer::processBlock (juce::AudioBuffer<float>& audio, juce::MidiBuf
     int startAt = 0; // where in this block playback starts, after a count-in
     if (! wasPlaying)
     {
-        startAt = timeline != nullptr ? timeline->samplesBeforeStart (numSamples) : 0;
-        if (startAt >= numSamples)
+        const auto startsAt = startPlaying (midi, numSamples, wanted, clock);
+        if (! startsAt.has_value())
             return; // still counting in
-
-        wasPlaying = true;
-        activeMode = wanted;
-        grid.start();
-        nextTick = 0;
-        player().start();
-        if (clock)
-            midi.addEvent (juce::MidiMessage::midiStart(), startAt);
+        startAt = *startsAt;
     }
 
     const int played = numSamples - startAt;
     grid.beginBlock (blockTempo);
+    addClockTicks (midi, startAt, played, clock);
+    const int activeFrom = renderSequencers (midi, startAt, played, switchPoint (wanted, played), wanted, blockTempo, channel);
+    grid.endBlock (played);
+    currentStep = player().getCurrentStep();
+
+    if (recording.load() && activeMode == Mode::pattern)
+        record (startAt + activeFrom, played - activeFrom);
+}
+
+void StepSequencer::stopPlaying (juce::MidiBuffer& midi, int channel, bool clock)
+{
+    // The sequencer's ends go first, so a live note at sample 0 isn't silenced by them
+    rendered.clear();
+    player().stop (rendered, channel);
+    rendered.addEvent (juce::MidiMessage::allNotesOff (channel), 0);
+    if (clock)
+        rendered.addEvent (juce::MidiMessage::midiStop(), 0);
+    rendered.addEvents (midi, 0, -1, 0);
+    // Copied back, not swapped: a swap would trade our reserved buffer for the
+    // graph's smaller one, and a busy block could then allocate
+    midi.clear();
+    midi.addEvents (rendered, 0, -1, 0);
+    wasPlaying = false;
+    currentStep = -1;
+    recorder.forgetHeldNotes();
+}
+
+std::optional<int> StepSequencer::startPlaying (juce::MidiBuffer& midi, int numSamples, Mode wanted, bool clock)
+{
+    const int startAt = timeline != nullptr ? timeline->samplesBeforeStart (numSamples) : 0;
+    if (startAt >= numSamples)
+        return std::nullopt;
+
+    wasPlaying = true;
+    activeMode = wanted;
+    grid.start();
+    nextTick = 0;
+    player().start();
+    if (clock)
+        midi.addEvent (juce::MidiMessage::midiStart(), startAt);
+    return startAt;
+}
+
+// A switch of sequencer waits for the next beat, so the new one starts on the grid.
+// Returns where in the played part it happens: `played` if not in this block.
+int StepSequencer::switchPoint (Mode wanted, int played) const
+{
+    if (wanted == activeMode)
+        return played;
     const juce::int64 blockStart = grid.getBlockStart();
+    const double nextBeat = std::ceil (grid.beatsAt (blockStart) - 1e-9);
+    return (int) juce::jlimit ((juce::int64) 0, (juce::int64) played, grid.sampleAt (nextBeat) - blockStart);
+}
 
-    // A switch of sequencer waits for the next beat, so the new one starts on the grid
-    int switchAt = played;
-    if (wanted != activeMode)
-    {
-        const double nextBeat = std::ceil (grid.beatsAt (blockStart) - 1e-9);
-        switchAt = (int) juce::jlimit ((juce::int64) 0, (juce::int64) played, grid.sampleAt (nextBeat) - blockStart);
-    }
-
-    // Clock ticks first, so at any sample they come before the notes
+// Clock ticks go in before the notes, so at any sample they come first
+void StepSequencer::addClockTicks (juce::MidiBuffer& midi, int startAt, int played, bool clock)
+{
+    const juce::int64 blockStart = grid.getBlockStart();
     for (;;)
     {
         const auto at = juce::jmax ((juce::int64) 0, grid.sampleAt ((double) nextTick / ticksPerBeat) - blockStart);
@@ -116,24 +141,24 @@ void StepSequencer::processBlock (juce::AudioBuffer<float>& audio, juce::MidiBuf
             midi.addEvent (juce::MidiMessage::midiClock(), startAt + (int) at);
         ++nextTick;
     }
+}
 
+// The active player up to the switch point; there, it ends its notes and the wanted one
+// starts. Returns where in the played part the player active at the end took over.
+int StepSequencer::renderSequencers (juce::MidiBuffer& midi, int startAt, int played, int switchAt,
+                                     Mode wanted, double blockTempo, int channel)
+{
     renderPlayer (midi, startAt, switchAt, blockTempo, channel);
-    int activeFrom = 0; // where in the played part the active player took over
-    if (switchAt < played)
-    {
-        rendered.clear();
-        player().stop (rendered, channel);
-        midi.addEvents (rendered, 0, -1, startAt + switchAt);
-        activeMode = wanted;
-        player().start();
-        renderPlayer (midi, startAt + switchAt, played - switchAt, blockTempo, channel);
-        activeFrom = switchAt;
-    }
-    grid.endBlock (played);
-    currentStep = player().getCurrentStep();
+    if (switchAt >= played)
+        return 0;
 
-    if (recording.load() && activeMode == Mode::pattern)
-        record (startAt + activeFrom, played - activeFrom);
+    rendered.clear();
+    player().stop (rendered, channel);
+    midi.addEvents (rendered, 0, -1, startAt + switchAt);
+    activeMode = wanted;
+    player().start();
+    renderPlayer (midi, startAt + switchAt, played - switchAt, blockTempo, channel);
+    return switchAt;
 }
 
 void StepSequencer::renderPlayer (juce::MidiBuffer& midi, int offset, int length, double blockTempo, int channel)

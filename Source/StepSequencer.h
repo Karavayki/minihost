@@ -11,6 +11,7 @@
 #include "Realtime.h"
 #include <atomic>
 #include <memory>
+#include <optional>
 
 class SimplePlayer;
 class PatternPlayer;
@@ -105,6 +106,13 @@ public:
 
 private:
     static constexpr double ticksPerBeat = 24.0; // MIDI clock
+
+    // The steps of one playing block, after the live notes are in `midi`
+    void stopPlaying (juce::MidiBuffer&, int channel, bool clock);
+    std::optional<int> startPlaying (juce::MidiBuffer&, int numSamples, Mode wanted, bool clock); // where playback starts, or none while counting in
+    int switchPoint (Mode wanted, int played) const;
+    void addClockTicks (juce::MidiBuffer&, int startAt, int played, bool clock);
+    int renderSequencers (juce::MidiBuffer&, int startAt, int played, int switchAt, Mode wanted, double blockTempo, int channel);
 
     // Adds the active player's notes for `length` samples from `offset` in the block
     void renderPlayer (juce::MidiBuffer&, int offset, int length, double blockTempo, int channel);

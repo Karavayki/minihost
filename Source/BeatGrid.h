@@ -6,8 +6,9 @@
 
 // Where the beats fall, counted in samples since playback started. The tempo changes
 // only at the start of a block, and a change keeps the beats already counted, so the
-// MIDI clock, the steps and the play head stay on one grid at any block size and
-// through any number of tempo changes. Audio thread only.
+// MIDI clock and the steps stay on one grid at any block size and through any number of
+// tempo changes. The Transport counts the play head's beats by the same rule, block by
+// block, because its count-in runs before sample 0. Audio thread only.
 class BeatGrid
 {
 public:
