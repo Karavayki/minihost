@@ -160,7 +160,7 @@ public:
             step.slide = false;
         }
         edited.reset();
-        expect (edited == expected, "gates on, steps active, no slides; notes, velocities and gate lengths kept");
+        expect (edited == expected, "every step on, none skipped, no slides; notes, velocities and gate lengths kept");
 
         beginTest ("the starter sequence is eight steps, of which 1, 3, 5, 7 and 8 play");
         const auto starter = simple::Sequence::starter();
@@ -338,7 +338,7 @@ private:
         s = steps (3);
         s.steps[0].slide = true;
         s.steps[1].note = 60;
-        expectNotes (s, 3 * sixteenth, { on (0, 60), off (9000, 60), on (12000, 62), off (15000, 62) }, "tied");
+        expectNotes (s, 3 * sixteenth, { on (0, 60), off (9000, 60), on (12000, 62), off (15000, 62) }, "a slide onto the same note holds it");
 
         beginTest ("a slide into a rest ends at the rest; into a skipped step, it slides to the step played");
         s = steps (3);

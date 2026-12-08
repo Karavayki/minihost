@@ -459,7 +459,7 @@ private:
 
     void playSimpleSequence()
     {
-        beginTest ("the Simple sequencer plays a real synth: 16 steps in Ping-pong, with a rest, a skip, slides and a tie");
+        beginTest ("the Simple sequencer plays a real synth: 16 steps in Ping-pong, with a rest, a skip, and slides, one onto the same note");
         HostEngine engine (offline (scanDir));
         const auto synth = testutil::pickPlugin (engine.knownPlugins, true, testutil::preferredSynths());
         expect (synth.has_value());
@@ -495,7 +495,7 @@ private:
 
         logMessage ("    " + String (notes) + " notes, peak " + String (Decibels::gainToDecibels (peak), 1) + " dB");
         expect (peak > 0.001f, "audible");
-        expectEquals (notes, 13 + 12 + 4, "forward: 15 steps less the rest and the tie; back: 13 less the rest; then 4");
+        expectEquals (notes, 13 + 12 + 4, "forward: 15 steps less the rest and the held same note; back: 13 less the rest; then 4");
         expectEquals ((int) engine.meter.nonFiniteSamples.load(), 0);
     }
 

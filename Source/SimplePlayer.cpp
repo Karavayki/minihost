@@ -31,9 +31,9 @@ void SimplePlayer::start()
 
 void SimplePlayer::render (MidiBuffer& midi, int numSamples, double bpm, int channel)
 {
-    playing = sequence.acquire();
+    blockSequence = sequence.acquire();
     grid.beginBlock (bpm);
-    const double stepBeats = 1.0 / simple::stepsPerBeat (playing->resolution);
+    const double stepBeats = 1.0 / simple::stepsPerBeat (blockSequence->resolution);
 
     // The tempo or the step length may have changed since the last block. A shorter
     // step length can put grid points behind us; the next step is the first one ahead.
@@ -73,7 +73,7 @@ void SimplePlayer::scheduleStepEnd (double stepBeats)
 // next note has the same pitch, the held note carries on into it.
 void SimplePlayer::startStep (MidiBuffer& midi, int at, int channel, double stepBeats)
 {
-    const auto& s = *playing;
+    const auto& s = *blockSequence;
     stepBeat = nextStepBeat;
     stepStarted = true;
     scheduleStepEnd (stepBeats);

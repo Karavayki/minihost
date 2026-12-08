@@ -92,7 +92,9 @@ public:
     // Audio
     juce::String getAudioStatus() const;
     bool isAudioRunning() const;
-    // Offline mode only. liveInput plays as if from a MIDI keyboard, at its sample positions.
+    // Offline mode only, with at most offlineBlockSize samples: the graph would split a
+    // longer buffer, and its second part would see the first part's play head.
+    // liveInput plays as if from a MIDI keyboard, at its sample positions.
     void renderOffline (juce::AudioBuffer<float>&, const juce::MidiBuffer& liveInput = {});
     int getNumConnections() const { return (int) graph.getConnections().size(); }
     bool isChainConnected() const; // the sequencer reaches a synth

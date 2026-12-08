@@ -118,9 +118,6 @@ namespace testutil
         return names;
     }
 
-    // Set by the sanitizer and coverage test presets: tests that would try every installed
-    // plugin use only the preferred ones, so a third-party plugin's own crash or leak doesn't
-    // fail a run that checks MiniHost's code
     // True in a sanitizer build, which runs several times slower than a normal one
     constexpr bool sanitizedBuild()
     {
@@ -182,6 +179,9 @@ namespace testutil
         return true;
     }
 
+    // Set by the sanitizer and coverage test presets: tests that would try every installed
+    // plugin use only the preferred ones, so a third-party plugin's own crash or leak doesn't
+    // fail a run that checks MiniHost's code
     inline bool knownGoodPluginsOnly()
     {
         return juce::SystemStats::getEnvironmentVariable ("MINIHOST_KNOWN_GOOD_PLUGINS_ONLY", "").isNotEmpty();

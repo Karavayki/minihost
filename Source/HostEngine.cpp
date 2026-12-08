@@ -473,6 +473,7 @@ void HostEngine::renderOffline (AudioBuffer<float>& buffer, const MidiBuffer& li
 {
     jassert (! options.openAudioDevice);
     MidiBuffer midi (liveInput);
+    jassert (buffer.getNumSamples() <= options.offlineBlockSize);
     timeline->advance (buffer.getNumSamples());
     graph.processBlock (buffer, midi);
     meter.callbacks.fetch_add (1);

@@ -52,7 +52,7 @@ namespace simple
         // The note a step plays: its stored note, clamped to C0..C5 and moved into the scale
         int playedNote (int step, notes::Scale) const;
 
-        // Every gate on, every step active, no slides. Notes, velocities and gate lengths stay.
+        // Every step on, none skipped, no slides. Notes, velocities and gate lengths stay.
         void reset();
 
         std::unique_ptr<juce::XmlElement> toXml() const;

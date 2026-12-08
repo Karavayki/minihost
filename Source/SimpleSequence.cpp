@@ -106,12 +106,12 @@ namespace simple
     //==============================================================================
     Sequence Sequence::starter()
     {
-        constexpr int notes[] = { 48, 55, 60, 55, 51, 55, 58, 55 };
+        constexpr int starterNotes[] = { 48, 55, 60, 55, 51, 55, 58, 55 };
         Sequence s;
-        s.length = (int) std::size (notes);
-        for (size_t i = 0; i < std::size (notes); ++i)
+        s.length = (int) std::size (starterNotes);
+        for (size_t i = 0; i < std::size (starterNotes); ++i)
         {
-            s.steps[i].note = notes[i];
+            s.steps[i].note = starterNotes[i];
             s.steps[i].on = i % 2 == 0 || i == 7;
         }
         return s;

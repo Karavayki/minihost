@@ -6,7 +6,7 @@
 namespace palette
 {
     inline const juce::Colour background { 0xff23272e };
-    inline const juce::Colour stepOn     { 0xffe0893a }; // a step that plays: a gate on, a trig
+    inline const juce::Colour stepOn     { 0xffe0893a }; // a step that plays: a Simple step that is on, or a trig
     inline const juce::Colour stepOff    { 0xff3a3f47 };
     inline const juce::Colour outside    { 0xff2b2f36 }; // past the sequence's length
     inline const juce::Colour hasData    { 0xff55606e }; // a pattern with trigs

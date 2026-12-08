@@ -84,7 +84,7 @@ three switches. A line under each step shows the values its knob doesn't.
 - **Reset** turns every step on and removes the skips and the slides. Notes, velocities
   and gate lengths stay.
 
-A session from MiniHost 1.0 or 2.0 opens as eight steps, each held for the old global gate,
+A session from MiniHost 1.x or 2.0 opens as eight steps, each held for the old global gate,
 with no skips or slides.
 
 ### Pattern sequencer
@@ -275,7 +275,7 @@ or plugin loading.
   tempo change, a new step length or a switch of sequencer keeps the steps, the clock and
   the play head on one beat.
 - Simple sequencer: each direction's order over several passes, with odd lengths and
-  skipped steps; rests, gate lengths to the exact sample, slides and ties; quarter, eighth
+  skipped steps; rests, gate lengths to the exact sample, slides, and slides onto the same note; quarter, eighth
   and sixteenth steps; jumps, and Play from a chosen step; velocities, gate lengths and
   tempo kept in range; no stuck notes through random edits, jumps, scale changes and Stop;
   the starter sequence; sessions that read back as saved and repair values out of range.

@@ -54,7 +54,7 @@ private:
     std::atomic<juce::uint64>& notesSent;
 
     SnapshotSlot<simple::Sequence> sequence;
-    const simple::Sequence* playing = nullptr; // the copy used for this block
+    const simple::Sequence* blockSequence = nullptr; // the copy used for this block
 
     juce::Random random;
 
