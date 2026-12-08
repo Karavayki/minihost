@@ -697,6 +697,37 @@ public:
             expectWithinAbsoluteError (*t2.getPosition()->getPpqPosition(), 2.0 + 480.0 / 24000.0 + 480.0 / 48000.0, 1e-9);
         }
 
+        beginTest ("a tempo change during the count-in keeps the beats counted, and the rest of the bar is at the new tempo");
+        {
+            StepSequencer s2;
+            Transport t2 (s2);
+            t2.setSampleRate (48000.0);
+            t2.countIn = true;
+            s2.bpm = 120.0;
+            s2.recording = true;
+            s2.playing = true;
+            for (int i = 0; i <= 100; ++i)
+                t2.advance (480); // half the 4-beat bar at 120 BPM: 48000 samples
+            expectWithinAbsoluteError (*t2.getPosition()->getPpqPosition(), -2.0, 1e-9);
+
+            s2.bpm = 240.0;
+            double last = -2.0;
+            int64 samplesLeft = 0;
+            bool backwards = false;
+            for (int i = 0; i < 200 && t2.samplesBeforeStart (480) > 0; ++i)
+            {
+                samplesLeft += t2.samplesBeforeStart (480);
+                t2.advance (480);
+                const double beat = *t2.getPosition()->getPpqPosition();
+                backwards = backwards || beat < last;
+                last = beat;
+            }
+            expect (! backwards, "the beat never goes backwards during the count-in");
+            expect (std::abs (samplesLeft - (480 + 23760)) <= 1,
+                    "one more block at 120 BPM, then the last 1.98 beats at 240 BPM; got " + String (samplesLeft) + " samples");
+            expectWithinAbsoluteError (*t2.getPosition()->getPpqPosition(), 0.0, 480.0 / 12000.0, "playing starts at about beat 0");
+        }
+
         beginTest ("stopping and playing again starts from 0");
         seq.playing = false;
         transport.advance (480);

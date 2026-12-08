@@ -48,8 +48,14 @@ public:
         else if (running)
         {
             position += blockLength;
-            // The count-in is a bar of samples, so it ends on beat 0 even if the tempo changes
-            beats = position < 0 ? beatsAtSample (position) : beats + blockLength * previousBeatsPerSample;
+            beats += blockLength * previousBeatsPerSample;
+            // During the count-in, a new tempo re-times the samples left until beat 0, so
+            // the count carries on from the beats already counted and still ends on 0
+            if (position < 0 && ! juce::exactlyEqual (beatsPerSample(), previousBeatsPerSample))
+            {
+                position = (juce::int64) std::round (beats / beatsPerSample());
+                beats = beatsAtSample (position);
+            }
         }
 
         running = shouldRun;
