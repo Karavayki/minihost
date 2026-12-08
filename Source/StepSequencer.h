@@ -39,7 +39,7 @@ public:
     // Shared by both sequencers
     std::atomic<int> mode { 0 };         // Mode
     std::atomic<bool> playing { false };
-    std::atomic<double> bpm { 120.0 };
+    std::atomic<double> bpm { 120.0 };   // also set by the audio thread when a pattern with its own tempo starts
     std::atomic<int> midiChannel { 1 };  // 1..16
     std::atomic<int> scale { 0 };        // notes::Scale
     std::atomic<int> currentStep { -1 }; // the active sequencer's step, -1 while stopped

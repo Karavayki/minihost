@@ -34,6 +34,8 @@ void StepSequencer::processBlock (juce::AudioBuffer<float>& audio, juce::MidiBuf
     blocksProcessed.fetch_add (1, std::memory_order_relaxed);
 
     const int numSamples = audio.getNumSamples();
+    if (numSamples <= 0)
+        return; // nothing to place events in; the keyboard queue waits for the next block
     const int channel = juce::jlimit (1, 16, midiChannel.load());
     const bool clock = sendMidiClock.load();
     readPlayHead();
@@ -64,7 +66,10 @@ void StepSequencer::processBlock (juce::AudioBuffer<float>& audio, juce::MidiBuf
             if (clock)
                 rendered.addEvent (juce::MidiMessage::midiStop(), 0);
             rendered.addEvents (midi, 0, -1, 0);
-            midi.swapWith (rendered);
+            // Copied back, not swapped: a swap would trade our reserved buffer for the
+            // graph's smaller one, and a busy block could then allocate
+            midi.clear();
+            midi.addEvents (rendered, 0, -1, 0);
             wasPlaying = false;
             currentStep = -1;
             recorder.forgetHeldNotes();

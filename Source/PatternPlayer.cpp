@@ -104,7 +104,7 @@ void PatternPlayer::activate (int patternIndex, int64 atSample)
     {
         const auto& p = playing->patterns[(size_t) active];
         if (p.bpm > 0.0)
-            tempo = p.bpm;
+            tempo = tempo::clamp (p.bpm); // a pattern with its own tempo sets the GUI's tempo
         anchorSamplesPerStep = samplesPerStep (p);
     }
 }
@@ -123,7 +123,8 @@ int PatternPlayer::nextPattern (bool advanceChain)
     if (playing != nullptr && ! playing->chain.empty())
     {
         // A chain made while playing starts with its first pattern
-        const int position = chainPosition.load() >= 0 ? (chainPosition.load() + 1) % (int) playing->chain.size() : 0;
+        const int current = chainPosition.load();
+        const int position = current >= 0 ? (current + 1) % (int) playing->chain.size() : 0;
         if (advanceChain)
             chainPosition = position;
         return playing->chain[(size_t) position];
