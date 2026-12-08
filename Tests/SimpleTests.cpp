@@ -225,9 +225,14 @@ private:
         beginTest ("a gate length that isn't a number becomes the default");
         const auto notANumber = parseXML ("<MiniHostSession gate='nan'><SimpleSequence><Step gateLength='nan'/></SimpleSequence>"
                                           "</MiniHostSession>");
-        expectEquals (simple::readSession (*notANumber)->steps[0].gateLength, simple::Step {}.gateLength, "new format");
         const auto olderNotANumber = parseXML ("<MiniHostSession gate='inf'><Steps><Step on='1'/></Steps></MiniHostSession>");
-        expectEquals (simple::readSession (*olderNotANumber)->steps[0].gateLength, simple::Step {}.gateLength, "older format");
+        for (const auto& [xml, format] : { std::pair { notANumber.get(), "new format" }, std::pair { olderNotANumber.get(), "older format" } })
+        {
+            const auto read = simple::readSession (*xml);
+            expect (read.has_value(), String (format) + ": read");
+            if (read)
+                expectEquals (read->steps[0].gateLength, simple::Step {}.gateLength, format);
+        }
 
         beginTest ("an older session's eight steps open with its one gate length, and its off steps as rests");
         const auto older = parseXML ("<MiniHostSession gate='0.3'><Steps><Step on='1' note='61' velocity='45'/>"
