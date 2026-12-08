@@ -792,7 +792,8 @@ public:
                 sawNote |= meta.getMessage().isNoteOn() && meta.getMessage().getNoteNumber() == 72;
                 sawClock |= meta.getMessage().isMidiClock();
             }
-            expect (sawNote && sawClock);
+            expect (sawNote, "the pattern's note 72");
+            expect (sawClock, "a clock tick");
         }
 
         beginTest ("switching mode while playing ends the old note and starts the other sequencer on the next beat");

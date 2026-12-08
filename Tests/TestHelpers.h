@@ -147,10 +147,11 @@ namespace testutil
         return value.isNotEmpty() && value != "0" && ! value.equalsIgnoreCase ("false");
     }
 
-    // Where a full scan saves its plugin list for quick runs, shared by the suites
+    // Where a full scan saves its plugin list for quick runs. Each suite keeps its own:
+    // the integration suite scans the broken test plugins and the GUI suite doesn't.
     inline juce::File savedScan()
     {
-        return outDir().getParentDirectory().getChildFile ("last-full-scan.xml");
+        return outDir().getChildFile ("last-full-scan.xml");
     }
 
     // True if a quick run should skip the scans, and says so in the log

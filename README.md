@@ -252,8 +252,9 @@ MiniHost window for about a minute. That window ignores your mouse and keyboard,
 can keep working.
 
 Most of that time goes on scanning every installed plugin. Once a full run has saved its
-plugin list (`build/test-output/last-full-scan.xml`), a quick run reuses it and skips the
-scanner's own tests, which brings the four suites down to about a minute and a half:
+plugin lists (`last-full-scan.xml` in each suite's folder under `build/test-output`), a
+quick run reuses them and skips the scanner's own tests, which brings the four suites
+down to about a minute and a half:
 
 ```bash
 MINIHOST_QUICK_TESTS=1 ctest --output-on-failure --stop-on-failure
@@ -291,7 +292,8 @@ or plugin loading.
   save and reload; program change selects patterns exactly at the change point.
 - Tempo: decimal tempos are shown, typed, stepped, saved and timed exactly; the MIDI
   clock, both sequencers' steps and the play head plugins read keep their beat count
-  through tempo changes, including one during the count-in.
+  through tempo changes, including one during the count-in; the beat grid converts
+  beats and samples exactly and clamps a tempo that isn't a number.
 - Stop: the sequencer's note-offs, All Notes Off and MIDI Stop go out in that order at the
   first sample, before any live note.
 - Threads and sessions: the lock-free hand-overs keep their data whole and in order with

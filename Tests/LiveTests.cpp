@@ -331,10 +331,10 @@ public:
             engine.applyRecordedNotes();
 
             const auto& p = firstPattern (engine);
-            expect (p.trigs[4].on && p.trigs[4].note == 62 && p.trigs[4].velocity == 90);
+            expect (p.trigs[4].on && p.trigs[4].note == 62 && p.trigs[4].velocity == 90, "step 5 recorded as note 62, velocity 90");
             expectEquals (p.trigs[4].nudge, 0);
             expectEquals (p.trigs[4].length, 2.0);
-            expect (p.trigs[9].on && p.trigs[9].note == 67);
+            expect (p.trigs[9].on && p.trigs[9].note == 67, "step 10 recorded as note 67");
             expectEquals (p.trigs[9].nudge, 6);
             expectEquals (p.trigs[9].length, 4.0);
             int trigsOn = 0;

@@ -211,7 +211,7 @@ private:
         for (size_t i = 0; i + 1 < events.size(); ++i)
             offThenOn |= events[i].position == 6000 && events[i].kind == Event::off
                       && events[i + 1].position == 6000 && events[i + 1].kind == Event::on;
-        expect (offThenOn);
+        expect (offThenOn, "a note-off then a note-on at sample 6000");
     }
 
     void stopEndsNotes()
@@ -262,7 +262,7 @@ private:
         seq.playing = true;
 
         const auto ons = only (Event::on, render (seq, 512, blocksOf (512)));
-        expect (! ons.empty() && ons[0].position == 0 && ons[0].note == 60);
+        expect (! ons.empty() && ons[0].position == 0 && ons[0].note == 60, "note 60 first, at sample 0");
         expectEquals (seq.currentStep.load(), 0);
     }
 
@@ -286,7 +286,8 @@ private:
         beginTest ("the sample rate is respected");
         StepSequencer seq; setTestPattern (seq); seq.playing = true;
         const auto ons = only (Event::on, render (seq, 50000, blocksOf (512), 44100.0));
-        expect (ons.size() >= 2 && ons[1].position == (int64) std::ceil (2 * 44100.0 * 60.0 / 120.0 / 4.0));
+        expect (ons.size() >= 2 && ons[1].position == (int64) std::ceil (2 * 44100.0 * 60.0 / 120.0 / 4.0),
+                "the second note two sixteenths in, at 44.1 kHz");
     }
 
     void midiChannelIsUsed()
@@ -389,7 +390,7 @@ private:
         beginTest ("MIDI clock can be turned off");
         StepSequencer seq; setTestPattern (seq); seq.sendMidiClock = false; seq.playing = true;
         const auto events = render (seq, 48000, blocksOf (512));
-        expect (only (Event::clock, events).empty() && only (Event::start, events).empty());
+        expect (only (Event::clock, events).empty() && only (Event::start, events).empty(), "no clock ticks and no Start");
         expectEquals ((int) only (Event::on, events).size(), 4, "notes still play");
     }
 
@@ -786,6 +787,55 @@ public:
 };
 
 //==============================================================================
+class BeatGridTests final : public UnitTest
+{
+public:
+    BeatGridTests() : UnitTest ("Beat grid", "unit") {}
+
+    void runTest() override
+    {
+        beginTest ("beats and samples convert both ways, and a beat between samples falls on the next one");
+        BeatGrid grid;
+        grid.prepare (48000.0);
+        grid.start();
+        grid.beginBlock (120.0);
+        expectEquals ((int) grid.sampleAt (1.0), 24000);
+        expectWithinAbsoluteError (grid.beatsAt (24000), 1.0, 1e-12);
+        grid.prepare (44100.0);
+        grid.start();
+        grid.beginBlock (120.0);
+        expectEquals ((int) grid.sampleAt (1.0 / 24.0), 919, "a clock tick at 918.75 samples is on sample 919");
+        expectEquals ((int) grid.sampleAt (1.0), 22050, "a whole beat isn't pushed late by rounding");
+
+        beginTest ("a tempo change at a block start keeps the beats counted so far");
+        grid.prepare (48000.0);
+        grid.start();
+        grid.beginBlock (120.0);
+        grid.endBlock (12000);   // half a beat
+        grid.beginBlock (60.0);  // one beat is now 48000 samples
+        expectWithinAbsoluteError (grid.beatsAt (12000), 0.5, 1e-12);
+        expectEquals ((int) grid.sampleAt (1.0), 12000 + 24000);
+
+        beginTest ("a tempo that isn't a number, or is out of range, is clamped");
+        for (const double bad : { std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(), -5.0 })
+        {
+            grid.start();
+            grid.beginBlock (bad);
+            expect (grid.sampleAt (1.0) > 0 && grid.sampleAt (1.0) <= (int64) (48000.0 * 60.0 / tempo::slowest),
+                    "beat 1 at a sane sample for " + String (bad));
+        }
+        expectEquals (tempo::clamp (std::numeric_limits<double>::quiet_NaN()), tempo::standard);
+        expectEquals (tempo::clamp (1000.0), tempo::fastest);
+        expectEquals (tempo::clamp (1.0), tempo::slowest);
+
+        beginTest ("the next multiple of a step length is strictly after the step's start");
+        expectEquals (BeatGrid::nextMultiple (0.9, 0.25), 1.0);
+        expectEquals (BeatGrid::nextMultiple (1.0, 0.25), 1.25);
+        expectEquals (BeatGrid::nextMultiple (0.75 - 1e-12, 0.25), 1.0, "a start a hair before a grid point counts as on it");
+    }
+};
+
+//==============================================================================
 class EngineOfflineTests final : public UnitTest
 {
 public:
@@ -1023,7 +1073,7 @@ public:
             engine.sequencer().playing = true;
             engine.renderOffline (buffer);
         }
-        expect (true);
+        expect (true, "five engines made, played and destroyed without a crash");
     }
 
 private:
@@ -1138,5 +1188,6 @@ namespace
     NotesTests notesTests;
     SampleGuardTests sampleGuardTests;
     TransportTests transportTests;
+    BeatGridTests beatGridTests;
     EngineOfflineTests engineOfflineTests;
 }
