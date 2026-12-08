@@ -2,7 +2,6 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "BeatGrid.h"
-#include "Notes.h"
 #include "NotePlayer.h"
 #include "LiveRecorder.h"
 #include "Timeline.h"
@@ -40,12 +39,14 @@ public:
 
     // Shared by both sequencers, with playing, bpm and recording from TransportControls
     std::atomic<int> mode { 0 };         // Mode
-    std::atomic<int> midiChannel { 1 };  // 1..16
+    std::atomic<int> midiChannel { 1 };  // 1..16, kept in range by getMidiChannel()
     std::atomic<int> scale { 0 };        // notes::Scale
     std::atomic<int> currentStep { -1 }; // the active sequencer's step, -1 while stopped
 
     // MIDI Start, Stop and Clock (24 ticks per beat) to the synth, for synths that sync to MIDI clock
     std::atomic<bool> sendMidiClock { true };
+
+    int getMidiChannel() const { return juce::jlimit (1, 16, midiChannel.load()); }
 
     // Message thread: starts playing. If the Pattern sequencer will start a pattern with its own
     // tempo, the tempo is set first, so the transport latches it for the very first block.
@@ -67,8 +68,9 @@ public:
     // Message thread: a note from the computer keyboard, played now
     void addKeyboardNote (const juce::MidiMessage& m) { keyboard.push (m, juce::Time::getMillisecondCounterHiRes()); }
 
-    // The transport, for the count-in. Without one, playback starts at once.
-    void setTimeline (const Timeline* t) { timeline = t; }
+    // The transport, for the count-in. Without one (or with nullptr), the sequencer follows its
+    // own controls, and playback starts at once.
+    void setTimeline (const Timeline* t) { timeline = t != nullptr ? t : &freeRunning; }
 
     // Counters for the log heartbeat and the tests
     std::atomic<juce::uint64> blocksProcessed { 0 };
@@ -88,7 +90,6 @@ public:
     void releaseResources() override {}
 
     using juce::AudioProcessor::processBlock; // the double-precision version stays the base class's
-
 
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) MINIHOST_NONBLOCKING override;
 
@@ -111,12 +112,14 @@ public:
 private:
     static constexpr double ticksPerBeat = 24.0; // MIDI clock
 
-    // The steps of one playing block, after the live notes are in `midi`
+    // The parts of processBlock, once the live notes are in `midi`
     void stopPlaying (juce::MidiBuffer&, int channel, bool clock);
-    std::optional<int> startPlaying (juce::MidiBuffer&, int numSamples, Mode wanted, bool clock); // where playback starts, or none while counting in
+    // Where in the block playback starts, or nothing while the count-in covers all of it
+    std::optional<int> startPlaying (juce::MidiBuffer&, int numSamples, Mode wanted, bool clock);
     int switchPoint (Mode wanted, int played) const;
     void addClockTicks (juce::MidiBuffer&, int startAt, int played, bool clock);
-    int renderSequencers (juce::MidiBuffer&, int startAt, int played, int switchAt, Mode wanted, double blockTempo, int channel);
+    int renderSequencers (juce::MidiBuffer&, int startAt, int played, int switchAt, Mode wanted, double blockTempo,
+                          int channel);
 
     // Adds the active player's notes for `length` samples from `offset` in the block
     void renderPlayer (juce::MidiBuffer&, int offset, int length, double blockTempo, int channel);
@@ -135,7 +138,8 @@ private:
 
     KeyboardQueue keyboard; // computer-keyboard notes, from the message thread
     juce::MidiBuffer live, rendered, kept; // reused every block, so the audio thread doesn't allocate
-    const Timeline* timeline = nullptr;
+    FreeRunningTimeline freeRunning { *this };
+    const Timeline* timeline = &freeRunning;
 
     // Held by pointer, so a change to either player's header rebuilds only the files that use it
     std::unique_ptr<SimplePlayer> simpleSequencer;

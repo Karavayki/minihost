@@ -52,7 +52,7 @@ public:
 
     // Where a sample of the block just rendered fell: the pattern, how many steps after
     // it started, and its length. For live recording; audio thread, after render().
-    struct Position { int pattern, length; double steps; };
+    struct Position { int pattern = 0, length = 16; double steps = 0.0; };
     Position positionOf (int sampleInBlock, int blockLength) const;
 
     // For tests: makes chance and percentage conditions repeatable
@@ -61,15 +61,15 @@ public:
 private:
     struct Event
     {
-        juce::int64 sample;   // since Play was pressed
-        int step, pass, hit;  // hit 0 is the trig itself, 1.. are its retrigs
-        int note, velocity;
-        double length;        // in steps, or pattern::infinite
+        juce::int64 sample = 0;      // since Play was pressed
+        int step = 0, pass = 0, hit = 0; // hit 0 is the trig itself, 1.. are its retrigs
+        int note = 60, velocity = 100;
+        double length = 1.0;         // in steps, or pattern::infinite
     };
 
     // Which pattern played from which sample of the block being rendered, with the position
     // arithmetic it used, so a live note before a change point is placed in the pattern it
-    // was played in. Position(), from the audio thread after render(), reads them.
+    // was played in. positionOf(), from the audio thread after render(), reads them.
     struct Segment
     {
         juce::int64 from = 0, activatedAt = 0, anchorSample = 0;

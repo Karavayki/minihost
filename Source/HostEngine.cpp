@@ -871,7 +871,7 @@ void HostEngine::restoreSession()
     seq.keysEnabled = xml->getBoolAttribute ("keys", true);
     seq.keysTranspose = jlimit (-48, 48, xml->getIntAttribute ("keysTranspose"));
     timeline->countIn = xml->getBoolAttribute ("countIn");
-    timeline->beatsPerBar = jlimit (1, 16, xml->getIntAttribute ("beatsPerBar", 4));
+    timeline->beatsPerBar = Transport::clampBeatsPerBar (xml->getIntAttribute ("beatsPerBar", 4));
     click->enabled = xml->getBoolAttribute ("click");
     click->volume = (float) saved::readNumber (*xml, "clickVolume", 0.5, 0.0, 1.0);
     seq.programChangeChannel = jlimit (StepSequencer::programChangeOff, 16,

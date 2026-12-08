@@ -27,10 +27,14 @@ public:
 
     // Settings, changed from the GUI
     std::atomic<bool> countIn { false };   // count in one bar when Play starts a recording
-    std::atomic<int> beatsPerBar { 4 };    // for the count-in and the metronome's accents
+    std::atomic<int> beatsPerBar { 4 };    // for the count-in and the metronome's accents; read it through getBeatsPerBar()
 
     // For the message thread's log
     std::atomic<bool> countingIn { false };
+
+    static constexpr int maxBeatsPerBar = 16;
+    static int clampBeatsPerBar (int beats) { return juce::jlimit (1, maxBeatsPerBar, beats); }
+    int getBeatsPerBar() const { return clampBeatsPerBar (beatsPerBar.load()); }
 
     void setSampleRate (double newRate) { sampleRate = newRate > 0.0 ? newRate : 44100.0; }
 
@@ -47,7 +51,7 @@ public:
             // that, and the metronome would click for the beat before it.
             const bool counting = countIn.load() && controls.recording.load();
             position = counting ? -barLength() : 0;
-            beats = counting ? -(double) barBeats() : 0.0;
+            beats = counting ? -(double) getBeatsPerBar() : 0.0;
         }
         else if (running)
         {
@@ -85,7 +89,7 @@ public:
     {
         const auto seconds = (double) position / sampleRate;
         const bool playing = running && position >= 0;
-        const int perBar = juce::jlimit (1, 16, beatsPerBar.load());
+        const int perBar = getBeatsPerBar();
 
         PositionInfo info;
         info.setBpm (bpm);
@@ -104,9 +108,7 @@ public:
 private:
     double beatsAtSample (juce::int64 sample) const { return (double) sample * beatsPerSample(); }
 
-    int barBeats() const { return juce::jlimit (1, 16, beatsPerBar.load()); }
-
-    juce::int64 barLength() const { return (juce::int64) std::round (barBeats() * 60.0 / bpm * sampleRate); }
+    juce::int64 barLength() const { return (juce::int64) std::round (getBeatsPerBar() * 60.0 / bpm * sampleRate); }
 
     const TransportControls& controls;
     double sampleRate = 44100.0, bpm = 120.0;

@@ -1,5 +1,6 @@
 #include "ComputerKeyboard.h"
 #include "Log.h"
+#include "Notes.h"
 
 using namespace juce;
 
@@ -54,7 +55,7 @@ bool ComputerKeyboard::press (juce_wchar key)
         return true; // already held
 
     const int note = jlimit (0, 127, 60 + semitone + seq.keysTranspose.load());
-    seq.addKeyboardNote (MidiMessage::noteOn (jlimit (1, 16, seq.midiChannel.load()), note, (uint8) velocity));
+    seq.addKeyboardNote (MidiMessage::noteOn (seq.getMidiChannel(), note, (uint8) velocity));
     sounding[key] = note;
     mlog::info ("ui: key " + String::charToString (key).toUpperCase() + " plays " + notes::toName (note));
     return true;
@@ -67,7 +68,7 @@ bool ComputerKeyboard::release (juce_wchar key)
     if (it == sounding.end())
         return false;
 
-    seq.addKeyboardNote (MidiMessage::noteOff (jlimit (1, 16, seq.midiChannel.load()), it->second));
+    seq.addKeyboardNote (MidiMessage::noteOff (seq.getMidiChannel(), it->second));
     sounding.erase (it);
     return true;
 }

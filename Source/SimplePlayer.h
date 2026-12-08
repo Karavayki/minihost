@@ -48,7 +48,7 @@ public:
 private:
     void startStep (juce::MidiBuffer&, int at, int channel, double stepBeats);
     void endNote (juce::MidiBuffer&, int at, int channel);
-    void scheduleStepEnd (double stepBeats);
+    void scheduleNextStep (double stepBeats);
 
     const std::atomic<int>& scale;
     std::atomic<juce::uint64>& notesSent;

@@ -39,7 +39,7 @@ void SimplePlayer::render (MidiBuffer& midi, int numSamples, double bpm, int cha
     // step length can put grid points behind us; the next step is the first one ahead.
     if (stepStarted)
     {
-        scheduleStepEnd (stepBeats);
+        scheduleNextStep (stepBeats);
         if (nextStepAt < grid.getBlockStart())
         {
             const auto point = grid.firstPointAtOrAfter (grid.getBlockStart(), stepBeats);
@@ -63,7 +63,7 @@ void SimplePlayer::render (MidiBuffer& midi, int numSamples, double bpm, int cha
     grid.endBlock (numSamples);
 }
 
-void SimplePlayer::scheduleStepEnd (double stepBeats)
+void SimplePlayer::scheduleNextStep (double stepBeats)
 {
     nextStepBeat = BeatGrid::nextMultiple (stepBeat, stepBeats);
     nextStepAt = grid.sampleAt (nextStepBeat);
@@ -77,7 +77,7 @@ void SimplePlayer::startStep (MidiBuffer& midi, int at, int channel, double step
     const auto& s = *blockSequence;
     stepBeat = nextStepBeat;
     stepStarted = true;
-    scheduleStepEnd (stepBeats);
+    scheduleNextStep (stepBeats);
 
     if (const int jump = jumpTo.exchange (noJump); isPositiveAndBelow (jump, s.length))
         playhead = { .step = jump, .backwards = false };

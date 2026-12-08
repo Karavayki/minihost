@@ -44,7 +44,7 @@ void StepSequencer::processBlock (juce::AudioBuffer<float>& audio, juce::MidiBuf
     const int numSamples = audio.getNumSamples();
     if (numSamples <= 0)
         return; // nothing to place events in; the keyboard queue waits for the next block
-    const int channel = juce::jlimit (1, 16, midiChannel.load());
+    const int channel = getMidiChannel();
     const bool clock = sendMidiClock.load();
     readPlayHead();
 
@@ -60,8 +60,8 @@ void StepSequencer::processBlock (juce::AudioBuffer<float>& audio, juce::MidiBuf
 
     // Play and the tempo hold for the whole block. With a transport they are the ones it
     // latched, so the play head, the count-in and the steps agree.
-    const bool run = timeline != nullptr ? timeline->isRunning() : playing.load();
-    const double blockTempo = timeline != nullptr ? timeline->getTempo() : tempo::clamp (bpm.load());
+    const bool run = timeline->isRunning();
+    const double blockTempo = timeline->getTempo();
 
     if (! run)
     {
@@ -111,7 +111,7 @@ void StepSequencer::stopPlaying (juce::MidiBuffer& midi, int channel, bool clock
 
 std::optional<int> StepSequencer::startPlaying (juce::MidiBuffer& midi, int numSamples, Mode wanted, bool clock)
 {
-    const int startAt = timeline != nullptr ? timeline->samplesBeforeStart (numSamples) : 0;
+    const int startAt = timeline->samplesBeforeStart (numSamples);
     if (startAt >= numSamples)
         return std::nullopt;
 

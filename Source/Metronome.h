@@ -34,7 +34,7 @@ public:
         buffer.clear();
         const bool running = transport.isRunning();
         const bool on = running && enabled.load();
-        const int perBar = juce::jlimit (1, 16, transport.beatsPerBar.load());
+        const int perBar = transport.getBeatsPerBar();
         const double beatsPerSample = transport.beatsPerSample();
         double beat = transport.beatsAtBlockStart();
         const auto gain = juce::jlimit (0.0f, 1.0f, volume.load());

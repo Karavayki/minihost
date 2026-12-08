@@ -145,15 +145,18 @@ namespace testutil
     // A wall-clock limit, stretched in sanitizer builds so it measures the code, not the sanitizer
     constexpr int timeLimitMs (int normalMs) { return sanitizedBuild() ? 3 * normalMs : normalMs; }
 
+    // An environment variable that switches something on: set, and not 0 or false
+    inline bool envFlag (const char* name)
+    {
+        const auto value = juce::SystemStats::getEnvironmentVariable (name, "").trim();
+        return value.isNotEmpty() && value != "0" && ! value.equalsIgnoreCase ("false");
+    }
+
     // MINIHOST_QUICK_TESTS=1: the integration and GUI suites skip scanning every installed
     // plugin, which is most of their time, and use the plugin list the last full scan saved.
     // Without a saved list, or with one older than the plugin folders, the full scan runs
     // anyway. Run without it before a release, and after changing the scanner or plugin loading.
-    inline bool quickTests()
-    {
-        const auto value = juce::SystemStats::getEnvironmentVariable ("MINIHOST_QUICK_TESTS", "").trim();
-        return value.isNotEmpty() && value != "0" && ! value.equalsIgnoreCase ("false");
-    }
+    inline bool quickTests() { return envFlag ("MINIHOST_QUICK_TESTS"); }
 
     // Where a full scan saves its plugin list for quick runs. Each suite keeps its own:
     // the integration suite scans the broken test plugins and the GUI suite doesn't.
@@ -215,10 +218,7 @@ namespace testutil
     // Set by the sanitizer and coverage test presets: tests that would try every installed
     // plugin use only the preferred ones, so a third-party plugin's own crash or leak doesn't
     // fail a run that checks MiniHost's code
-    inline bool knownGoodPluginsOnly()
-    {
-        return juce::SystemStats::getEnvironmentVariable ("MINIHOST_KNOWN_GOOD_PLUGINS_ONLY", "").isNotEmpty();
-    }
+    inline bool knownGoodPluginsOnly() { return envFlag ("MINIHOST_KNOWN_GOOD_PLUGINS_ONLY"); }
 
     inline bool isKnownGood (const juce::PluginDescription& d)
     {
