@@ -40,10 +40,11 @@ void SimplePlayer::render (MidiBuffer& midi, int numSamples, double bpm, int cha
     if (stepStarted)
     {
         scheduleStepEnd (stepBeats);
-        if (const double now = grid.beatsAt (grid.getBlockStart()); nextStepBeat < now)
+        if (nextStepAt < grid.getBlockStart())
         {
-            nextStepBeat = std::ceil (now / stepBeats - 1e-9) * stepBeats;
-            nextStepAt = grid.sampleAt (nextStepBeat);
+            const auto point = grid.firstPointAtOrAfter (grid.getBlockStart(), stepBeats);
+            nextStepBeat = point.beats;
+            nextStepAt = point.sample;
         }
     }
     noteOffAt = grid.sampleAt (noteOffBeat);

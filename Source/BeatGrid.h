@@ -45,6 +45,25 @@ public:
         return anchorSample + (juce::int64) std::ceil ((beats - anchorBeats) / beatsPerSample - 1e-6);
     }
 
+    struct Point
+    {
+        double beats = 0.0;
+        juce::int64 sample = 0;
+    };
+
+    // The first multiple of `length` beats whose sample is `sample` or later: the next grid
+    // point a player has not passed when a block starts there. A point between samples
+    // belongs to the sample after it, so it is judged by sampleAt(), never by comparing
+    // beats, where rounding could put it a hair on either side.
+    Point firstPointAtOrAfter (juce::int64 sample, double length) const
+    {
+        auto index = (juce::int64) std::floor (beatsAt (sample) / length) - 1; // a point surely before
+        while (sampleAt ((double) index * length) < sample)
+            ++index;
+        const double beats = (double) index * length;
+        return { beats, sampleAt (beats) };
+    }
+
     // The first multiple of `length` beats after `beats`: where a step that started at
     // `beats` ends, on the grid of steps that are `length` long
     static double nextMultiple (double beats, double length)

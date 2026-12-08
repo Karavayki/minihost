@@ -124,8 +124,8 @@ int StepSequencer::switchPoint (Mode wanted, int played) const
     if (wanted == activeMode)
         return played;
     const juce::int64 blockStart = grid.getBlockStart();
-    const double nextBeat = std::ceil (grid.beatsAt (blockStart) - 1e-9);
-    return (int) juce::jlimit ((juce::int64) 0, (juce::int64) played, grid.sampleAt (nextBeat) - blockStart);
+    const auto nextBeat = grid.firstPointAtOrAfter (blockStart, 1.0);
+    return (int) juce::jlimit ((juce::int64) 0, (juce::int64) played, nextBeat.sample - blockStart);
 }
 
 // Clock ticks go in before the notes, so at any sample they come first

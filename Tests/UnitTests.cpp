@@ -122,6 +122,7 @@ public:
         tempoChangeKeepsStepsOnTheClock();
         stopBlockOrder();
         modeSwitchWaitsForTheBeat();
+        modeSwitchLandsOnABeatBetweenSamples();
         nothingPlaysBeforeTheTransportStarts();
     }
 
@@ -496,6 +497,35 @@ private:
             expect (e.note == 72 || e.position < 24000, "the Simple sequencer plays until then, and not after");
     }
 
+    void modeSwitchLandsOnABeatBetweenSamples()
+    {
+        beginTest ("a switch of sequencers lands on the next beat even when that beat falls between samples");
+        // 64 BPM at 44.1 kHz: a beat is 41343.75 samples, so beat 2 is at 82687.5, which
+        // the sample 82688 reaches. The block that starts there opens just past the beat.
+        StepSequencer seq; setTestPattern (seq);
+        seq.bpm = 64.0;
+        pattern::Project project;
+        project.patterns[0].trigs[0].on = true;
+        project.patterns[0].trigs[0].note = 72;
+        seq.patternPlayer().setProject (project);
+        seq.playing = true;
+
+        int64 done = 0;
+        const auto events = render (seq, 130000, [&]
+        {
+            if (done == 51200)
+                seq.mode = (int) StepSequencer::Mode::pattern; // in the middle of beat 2 (beats count from 1)
+            done += 256;
+            return 256;
+        }, 44100.0);
+
+        const auto ons = only (Event::on, events);
+        const auto first = std::ranges::find_if (ons, [] (const Event& e) { return e.note == 72; });
+        expect (first != ons.end(), "the Pattern sequencer plays");
+        if (first != ons.end())
+            expectEquals ((int) first->position, 82688, "its first step is at the first sample of the next beat");
+    }
+
     void nothingPlaysBeforeTheTransportStarts()
     {
         beginTest ("Play pressed between the transport and the sequencer waits for the count-in");
@@ -807,6 +837,25 @@ public:
         grid.beginBlock (120.0);
         expectEquals ((int) grid.sampleAt (1.0 / 24.0), 919, "a clock tick at 918.75 samples is on sample 919");
         expectEquals ((int) grid.sampleAt (1.0), 22050, "a whole beat isn't pushed late by rounding");
+
+        beginTest ("the first grid point at or after a sample, for a point between samples and one on a sample");
+        {
+            BeatGrid g;
+            g.prepare (48000.0);
+            g.start();
+            g.beginBlock (133.0); // a sixteenth is 5413.53 samples; step 75, beat 18.75, is at 406015.04
+            auto point = g.firstPointAtOrAfter (406016, 0.25);
+            expectEquals ((int) point.sample, 406016, "the block that opens just past the point still has it");
+            expectWithinAbsoluteError (point.beats, 18.75, 1e-12);
+            point = g.firstPointAtOrAfter (406017, 0.25);
+            expectEquals ((int) point.sample, 411429, "one sample later, the next point (beat 19, at 411428.57)");
+            expectWithinAbsoluteError (point.beats, 19.0, 1e-12);
+
+            g.beginBlock (120.0);
+            expectEquals ((int) g.firstPointAtOrAfter (0, 1.0).sample, 0, "beat 0 is at sample 0");
+            expectEquals ((int) g.firstPointAtOrAfter (24000, 1.0).sample, 24000, "a point on the sample");
+            expectEquals ((int) g.firstPointAtOrAfter (24001, 1.0).sample, 48000, "one sample later, the next");
+        }
 
         beginTest ("a tempo change at a block start keeps the beats counted so far");
         grid.prepare (48000.0);

@@ -269,6 +269,7 @@ public:
         slides();
         stepLengths();
         stepLengthChangeStaysOnTheBeat();
+        constantTempoNeverSkipsAStep();
         velocityAndGateAreKeptInRange();
         tempoIsKeptInRange();
         jumps();
@@ -436,6 +437,46 @@ private:
             shortGot.add (String (e.position));
         expect (shortGot.joinIntoString (" ") == "0 24000 30000 36000",
                 "a quarter note at 0, then sixteenths from the next beat; got " + shortGot.joinIntoString (" "));
+    }
+
+    // Where a point `beats` into the song falls: the first sample at or after it
+    static int64 sampleOfBeat (double beats, double bpm, double sampleRate)
+    {
+        return (int64) std::ceil (beats * 60.0 * sampleRate / bpm - 1e-6);
+    }
+
+    void constantTempoNeverSkipsAStep()
+    {
+        beginTest ("at a constant tempo every step plays, on its own sample, at any buffer size");
+        struct Case { double bpm, sampleRate; int block; };
+        // 133 BPM, 512 samples: step 75 is at 406015.04, which the block starting at 406016
+        // opens just past. 64 BPM, 44.1 kHz, 256: a beat at 82687.5.
+        for (const auto [bpm, sampleRate, block] : { Case { 133.0, 48000.0, 512 }, Case { 64.0, 44100.0, 256 },
+                                                     Case { 133.0, 48000.0, 64 }, Case { 97.0, 44100.0, 1000 } })
+        {
+            constexpr int numSteps = 150;
+            StepSequencer seq;
+            play (seq, steps (16));
+            seq.bpm = bpm;
+            const int64 total = sampleOfBeat (numSteps / 4.0, bpm, sampleRate);
+            const auto ons = only (Event::on, render (seq, total, blocksOf (block), sampleRate));
+
+            std::vector<std::pair<int64, int>> expected, got;
+            for (int n = 0; n < numSteps; ++n)
+                expected.emplace_back (sampleOfBeat (n / 4.0, bpm, sampleRate), 60 + n % 16);
+            for (const auto& e : ons)
+                got.emplace_back (e.position, e.note);
+
+            const String what = String (bpm) + " BPM, " + String (sampleRate) + " Hz, blocks of " + String (block);
+            expectEquals ((int) got.size(), numSteps, what + ": number of steps played");
+            for (size_t i = 0; i < std::min (got.size(), expected.size()); ++i)
+                if (got[i] != expected[i])
+                {
+                    expect (false, what + ": step " + String (i + 1) + " expected note " + String (expected[i].second) + " at "
+                                       + String (expected[i].first) + ", got note " + String (got[i].second) + " at " + String (got[i].first));
+                    break;
+                }
+        }
     }
 
     void jumps()
