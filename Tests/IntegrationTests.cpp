@@ -248,8 +248,10 @@ private:
         const int rejectedBefore = engine.getRejected().size();
 
         // A retest would end in the same verdict, so the list and the timing can't tell. The
-        // log can: a helper logs "validate: <format> '<name>'" for each plugin it tests.
+        // log can: the validator logs "validate: <format> '<name>'" for each plugin it tests.
+        // (The scan's own "found '<name>'" lines name the fixtures too, so they don't count.)
         const auto testingLog = [] { return testutil::outDir().getChildFile ("tests.log").loadFileAsString(); };
+        const auto wasTested = [] (const String& log, const char* fixture) { return log.contains (String ("validate: LV2 '") + fixture + "'"); };
         const auto fixtures = { "MiniHost Test Crash", "MiniHost Test Hang", "MiniHost Test NaN" };
 
         const auto logLength = testingLog().length();
@@ -259,7 +261,7 @@ private:
         expectEquals (engine.getRejected().size(), rejectedBefore);
         expectEquals (engine.knownPlugins.getNumTypes(), expectedUsable);
         for (const auto* fixture : fixtures)
-            expect (! rescanLog.contains (String ("'") + fixture + "'"), String (fixture) + " was tested again by the rescan");
+            expect (! wasTested (rescanLog, fixture), String (fixture) + " was tested again by the rescan");
 
         const auto clearedAt = testingLog().length();
         engine.clearRejected();
@@ -269,7 +271,7 @@ private:
         expect (engine.getRejected().size() >= 3, "fixtures rejected again: " + String (engine.getRejected().size()));
         const auto clearedLog = testingLog().substring (clearedAt);
         for (const auto* fixture : fixtures)
-            expect (clearedLog.contains (String ("'") + fixture + "'"), String (fixture) + " was tested after the list was cleared");
+            expect (wasTested (clearedLog, fixture), String (fixture) + " was tested after the list was cleared");
     }
 
     void compareParallelValidation()
