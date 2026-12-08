@@ -3,6 +3,7 @@
 #include "HostEngine.h"
 #include "ComputerKeyboard.h"
 #include "TapTempo.h"
+#include <functional>
 
 // The live controls, in two rows under the sequencer switch:
 //   Record, Count-in, Rec on grid | Keys, Transpose | Tap tempo
@@ -17,6 +18,9 @@ public:
     void refresh(); // from the engine's state, after a session load or a mode change
 
     static constexpr int preferredHeight = 52;
+
+    // Called after tap tempo has set the tempo, so the window can show it
+    std::function<void()> onTempoTapped;
 
     // For the GUI tests
     juce::Button& getRecordButton()      { return recordButton; }

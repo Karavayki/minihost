@@ -135,8 +135,8 @@ void LivePanel::tap()
     const double rounded = std::round (*bpm);
     engine.sequencer().bpm = rounded;
     mlog::info ("ui: tap tempo " + String (rounded) + " BPM");
-    if (auto* parent = getParentComponent())
-        parent->postCommandMessage (0); // the window shows the new tempo
+    if (onTempoTapped != nullptr)
+        onTempoTapped();
 }
 
 void LivePanel::applyQuantize()

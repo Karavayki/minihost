@@ -20,7 +20,6 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
     bool keyStateChanged (bool isKeyDown) override;
     void focusLost (FocusChangeType) override;
-    void handleCommandMessage (int) override;
 
     // The GUI tests drive the real controls through these
     juce::Button& getPlayButton()                   { return playButton; }

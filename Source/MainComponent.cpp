@@ -41,6 +41,7 @@ MainComponent::MainComponent (HostEngine& e) : engine (e), simpleView (e), patte
     addChildComponent (simpleView);
     addChildComponent (patternView);
     addAndMakeVisible (livePanel);
+    livePanel.onTempoTapped = [this] { refreshSequencer(); };
 
     scaleNotice.setColour (Label::textColourId, palette::attention);
     scaleNotice.setMinimumHorizontalScale (0.7f);
@@ -182,11 +183,6 @@ bool MainComponent::keyStateChanged (bool)
 void MainComponent::focusLost (FocusChangeType)
 {
     keyboard.releaseAll(); // a key let go in another window would otherwise hang
-}
-
-void MainComponent::handleCommandMessage (int)
-{
-    refreshSequencer(); // tap tempo changed the tempo
 }
 
 //==============================================================================
