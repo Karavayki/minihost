@@ -862,7 +862,7 @@ private:
         window.reset();
         engine.reset();
         testutil::pumpFor (200);
-        expect (true);
+        expectEquals (mlog::getStallCount (false), 0, "closing the window and the engine stalled the UI");
     }
 
     std::unique_ptr<HostEngine> engine;

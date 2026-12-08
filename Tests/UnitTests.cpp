@@ -124,6 +124,7 @@ public:
         modeSwitchWaitsForTheBeat();
         modeSwitchLandsOnABeatBetweenSamples();
         patternTempoHoldsFromTheFirstBlock();
+        emptyBlocksAndOutOfRangePatternTempos();
         nothingPlaysBeforeTheTransportStarts();
     }
 
@@ -555,6 +556,43 @@ private:
                 got.add (String (e.position));
             expectEquals (got.joinIntoString (" "), String ("0 6000 12000"), "note positions with blocks of " + String (block));
             expectEquals (seq.bpm.load(), 120.0, "the tempo is the pattern's");
+        }
+    }
+
+    void emptyBlocksAndOutOfRangePatternTempos()
+    {
+        beginTest ("a block of no samples plays nothing and loses nothing, and the next block carries on");
+        {
+            StepSequencer seq; setTestPattern (seq);
+            seq.prepareToPlay (48000.0, 512);
+            seq.playing = true;
+            AudioBuffer<float> empty (2, 0);
+            auto midi = testutil::presizedMidiBuffer();
+            seq.processBlock (empty, midi);
+            expect (midi.isEmpty(), "no events in a block of no samples");
+
+            AudioBuffer<float> audio (2, 512);
+            seq.processBlock (audio, midi);
+            bool step1AtZero = false;
+            for (const auto meta : midi)
+                step1AtZero = step1AtZero || (meta.getMessage().isNoteOn() && meta.samplePosition == 0);
+            expect (step1AtZero, "step 1 plays on the first sample of the next block");
+        }
+
+        beginTest ("a pattern's tempo outside 20 to 300 BPM is kept in range");
+        for (const auto [patternBpm, stepSamples] : { std::pair { 1000.0, 2400 }, std::pair { 5.0, 36000 } })
+        {
+            StepSequencer seq; setTestPattern (seq);
+            seq.mode = (int) StepSequencer::Mode::pattern;
+            pattern::Project project;
+            project.patterns[0].bpm = patternBpm;
+            project.patterns[0].trigs[0].on = project.patterns[0].trigs[1].on = true;
+            seq.patternPlayer().setProject (project);
+            seq.play();
+            expectEquals (seq.bpm.load(), patternBpm > 300.0 ? 300.0 : 20.0, "the tempo Play sets for a pattern at " + String (patternBpm));
+            const auto ons = only (Event::on, render (seq, 2 * stepSamples, blocksOf (512)));
+            expect (ons.size() == 2 && ons[1].position == stepSamples,
+                    "a pattern at " + String (patternBpm) + " BPM: the second step at " + String (stepSamples) + ", got " + String ((int) ons.size()) + " notes");
         }
     }
 
@@ -1111,7 +1149,11 @@ public:
             HostEngine engine (offline (dir));
             engine.restoreSession();
             testutil::pumpFor (200);
-            expect (engine.isSlotEmpty (0));
+            for (int slot = 0; slot < HostEngine::numSlots; ++slot)
+                expect (engine.isSlotEmpty (slot), "slot " + String (slot + 1) + " is empty");
+            expectEquals (engine.sequencer().bpm.load(), tempo::standard, "a tempo that isn't a number leaves the default");
+            expect (engine.simpleSequence() == simple::Sequence::starter() || engine.simpleSequence() == simple::Sequence(),
+                    "the steps are still a valid sequence");
         }
 
         beginTest ("a plugin that can't be loaded leaves the slot empty and says why");
@@ -1154,8 +1196,9 @@ public:
             AudioBuffer<float> buffer (2, 256);
             engine.sequencer().playing = true;
             engine.renderOffline (buffer);
+            expectEquals ((int) engine.sequencer().blocksProcessed.load(), 1, "engine " + String (i + 1) + " rendered its block");
+            expect (engine.sequencer().notesSent.load() > 0, "engine " + String (i + 1) + " played its first step");
         }
-        expect (true, "five engines made, played and destroyed without a crash");
     }
 
 private:

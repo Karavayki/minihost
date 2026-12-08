@@ -44,7 +44,7 @@ namespace capture
 
         for (int64 position = 0; position < totalSamples;)
         {
-            const int n = (int) juce::jmin ((int64) nextBlockSize(), totalSamples - position);
+            const int n = (int) juce::jmin ((int64) juce::jmax (1, nextBlockSize()), totalSamples - position); // never 0: it would not advance
             buffer.setSize (2, n, false, false, true);
             buffer.clear();
             buffer.setSample (0, 0, 1.0f); // input the sequencer must throw away
@@ -58,13 +58,14 @@ namespace capture
             for (const auto meta : midi)
             {
                 const auto m = meta.getMessage();
-                Event e { .position = position + meta.samplePosition, .kind = Event::other, .note = m.getNoteNumber(), .velocity = m.getVelocity(), .channel = m.getChannel() };
-                if (m.isNoteOn())             e.kind = Event::on;
-                else if (m.isNoteOff())       { e.kind = Event::off; e.velocity = 0; }
-                else if (m.isAllNotesOff())   { e.kind = Event::allOff; e.note = 0; e.velocity = 0; }
-                else if (m.isMidiClock())     { e.kind = Event::clock; e.note = e.velocity = e.channel = 0; }
-                else if (m.isMidiStart())     { e.kind = Event::start; e.note = e.velocity = e.channel = 0; }
-                else if (m.isMidiStop())      { e.kind = Event::stop; e.note = e.velocity = e.channel = 0; }
+                // Only note events carry a note and a velocity; every other kind has zeros
+                Event e { .position = position + meta.samplePosition, .kind = Event::other };
+                if (m.isNoteOn())             e = { e.position, Event::on, m.getNoteNumber(), m.getVelocity(), m.getChannel() };
+                else if (m.isNoteOff())       e = { e.position, Event::off, m.getNoteNumber(), 0, m.getChannel() };
+                else if (m.isAllNotesOff())   e.kind = Event::allOff, e.channel = m.getChannel();
+                else if (m.isMidiClock())     e.kind = Event::clock;
+                else if (m.isMidiStart())     e.kind = Event::start;
+                else if (m.isMidiStop())      e.kind = Event::stop;
                 events.push_back (e);
             }
 
