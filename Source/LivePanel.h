@@ -27,6 +27,7 @@ public:
     juce::Button& getCountInButton()     { return countInButton; }
     juce::Button& getOnGridButton()      { return onGridButton; }
     juce::Button& getKeysButton()        { return keysButton; }
+    juce::Button& getClockButton()       { return clockButton; }
     juce::Button& getTapButton()         { return tapButton; }
     juce::Button& getApplyButton()       { return applyButton; }
     juce::Button& getClickButton()       { return clickButton; }
@@ -44,7 +45,7 @@ private:
     TapTempo tapTempo;
 
     juce::TextButton recordButton { "Record" }, countInButton { "Count-in" }, onGridButton { "Rec on grid" },
-                     keysButton { "Keys" }, tapButton { "Tap tempo" }, applyButton { "Apply" }, clickButton { "Click" };
+                     keysButton { "Keys" }, clockButton { "Clock" }, tapButton { "Tap tempo" }, applyButton { "Apply" }, clickButton { "Click" };
     juce::Slider transpose, strength, volume, beats;
     juce::Label transposeLabel { {}, "Transpose" }, strengthLabel { {}, "Quantize" },
                 volumeLabel { {}, "Volume" }, beatsLabel { {}, "Beats" };

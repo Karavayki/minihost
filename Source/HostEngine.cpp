@@ -795,6 +795,7 @@ void HostEngine::saveSession()
     root.setAttribute ("quantizeRecording", (int) seq.quantizeRecording.load());
     root.setAttribute ("keys", (int) seq.keysEnabled.load());
     root.setAttribute ("keysTranspose", seq.keysTranspose.load());
+    root.setAttribute ("clock", (int) seq.sendMidiClock.load());
     root.setAttribute ("countIn", (int) timeline->countIn.load());
     root.setAttribute ("beatsPerBar", timeline->beatsPerBar.load());
     root.setAttribute ("click", (int) click->enabled.load());
@@ -870,6 +871,7 @@ void HostEngine::restoreSession()
     seq.quantizeRecording = xml->getBoolAttribute ("quantizeRecording");
     seq.keysEnabled = xml->getBoolAttribute ("keys", true);
     seq.keysTranspose = jlimit (-48, 48, xml->getIntAttribute ("keysTranspose"));
+    seq.sendMidiClock = xml->getBoolAttribute ("clock", true); // sessions from before the switch sent it
     timeline->countIn = xml->getBoolAttribute ("countIn");
     timeline->beatsPerBar = Transport::clampBeatsPerBar (xml->getIntAttribute ("beatsPerBar", 4));
     click->enabled = xml->getBoolAttribute ("click");

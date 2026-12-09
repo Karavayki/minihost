@@ -43,7 +43,8 @@ public:
     std::atomic<int> scale { 0 };        // notes::Scale
     std::atomic<int> currentStep { -1 }; // the active sequencer's step, -1 while stopped
 
-    // MIDI Start, Stop and Clock (24 ticks per beat) to the synth, for synths that sync to MIDI clock
+    // MIDI Start, Stop and Clock (24 ticks per beat) to the synth, for synths that sync to MIDI clock.
+    // The Clock button sets it, and the session saves it.
     std::atomic<bool> sendMidiClock { true };
 
     int getMidiChannel() const { return juce::jlimit (1, 16, midiChannel.load()); }

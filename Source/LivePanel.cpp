@@ -56,6 +56,13 @@ LivePanel::LivePanel (HostEngine& e, ComputerKeyboard& k) : engine (e), keyboard
         mlog::info (String ("ui: record on grid ") + (onGridButton.getToggleState() ? "on" : "off"));
     };
 
+    setUpToggle (clockButton, palette::liveOn, "Send MIDI Start, Stop and Clock to the synth, for synths that sync to MIDI clock");
+    clockButton.onClick = [this, &seq]
+    {
+        seq.sendMidiClock = clockButton.getToggleState();
+        mlog::info (String ("ui: midi clock ") + (clockButton.getToggleState() ? "on" : "off"));
+    };
+
     setUpToggle (keysButton, palette::liveOn, "Play from the computer keyboard: Z S X D C V G B H N J M , and Q 2 W 3 E R 5 T 6 Y 7 U I");
     keysButton.onClick = [this, &seq]
     {
@@ -94,7 +101,7 @@ LivePanel::LivePanel (HostEngine& e, ComputerKeyboard& k) : engine (e), keyboard
     beats.onValueChange = [this, &transport] { transport.beatsPerBar = (int) beats.getValue(); };
     beats.onDragEnd = [this] { mlog::info ("ui: beats per bar " + String ((int) beats.getValue())); };
 
-    for (Component* c : std::initializer_list<Component*> { &recordButton, &countInButton, &onGridButton, &keysButton,
+    for (Component* c : std::initializer_list<Component*> { &recordButton, &countInButton, &onGridButton, &keysButton, &clockButton,
                                                             &transpose, &transposeLabel, &tapButton, &strength, &strengthLabel,
                                                             &applyButton, &clickButton, &volume, &volumeLabel, &beats, &beatsLabel })
         addAndMakeVisible (c);
@@ -114,6 +121,7 @@ void LivePanel::refresh()
     onGridButton.setToggleState (seq.quantizeRecording.load(), dontSendNotification);
     countInButton.setToggleState (engine.transport().countIn.load(), dontSendNotification);
     keysButton.setToggleState (seq.keysEnabled.load(), dontSendNotification);
+    clockButton.setToggleState (seq.sendMidiClock.load(), dontSendNotification);
     transpose.setValue (seq.keysTranspose.load(), dontSendNotification);
     clickButton.setToggleState (engine.metronome().enabled.load(), dontSendNotification);
     volume.setValue (engine.metronome().volume.load() * 100.0, dontSendNotification);
@@ -166,6 +174,8 @@ void LivePanel::resized()
     transposeLabel.setBounds (row1.removeFromLeft (66));
     transpose.setBounds (row1.removeFromLeft (170));
     tapButton.setBounds (row1.removeFromRight (90));
+    row1.removeFromRight (6);
+    clockButton.setBounds (row1.removeFromRight (54));
 
     auto row2 = area.reduced (0, 2);
     strengthLabel.setBounds (row2.removeFromLeft (62));

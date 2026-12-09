@@ -1164,6 +1164,38 @@ public:
             }
         }
 
+        beginTest ("the session keeps whether MIDI clock is sent, and a session from before the switch sends it");
+        {
+            const auto dir = testutil::freshDir ("engine-session-clock");
+            {
+                HostEngine engine (offline (dir));
+                expect (engine.sequencer().sendMidiClock.load(), "clock is on in a new session");
+                engine.sequencer().sendMidiClock = false;
+                engine.saveSession();
+            }
+            {
+                HostEngine engine (offline (dir));
+                engine.restoreSession();
+                expect (! engine.sequencer().sendMidiClock.load(), "Clock off survives a restart");
+                engine.sequencer().sendMidiClock = true;
+                engine.saveSession();
+            }
+            {
+                HostEngine engine (offline (dir));
+                engine.sequencer().sendMidiClock = false; // restoring must turn it back on, not leave it
+                engine.restoreSession();
+                expect (engine.sequencer().sendMidiClock.load(), "Clock on survives a restart");
+            }
+            {
+                const auto oldDir = testutil::freshDir ("engine-session-no-clock");
+                oldDir.getChildFile ("session.xml").replaceWithText ("<MiniHostSession bpm='120'/>");
+                HostEngine engine (offline (oldDir));
+                engine.sequencer().sendMidiClock = false;
+                engine.restoreSession();
+                expect (engine.sequencer().sendMidiClock.load(), "a session with no clock setting sends clock, as before");
+            }
+        }
+
         beginTest ("a session's tempo and click volume are brought into range, and NaN becomes the default");
         for (const auto& [text, bpm] : { std::pair { "nan", 120.0 }, std::pair { "inf", 120.0 },
                                          std::pair { "1000", 300.0 }, std::pair { "0", 20.0 } })

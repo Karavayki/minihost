@@ -602,6 +602,16 @@ private:
         expectEquals (ui.getBpmSlider().getValue(), seq.bpm.load(), "the BPM control shows it");
         expect (readLog().contains ("ui: tap tempo "), "the tapped tempo is logged");
 
+        // The Clock button: on at the start, off and on again with a click, and the choice is logged
+        expect (live.getClockButton().getToggleState() && seq.sendMidiClock.load(), "Clock starts on");
+        live.getClockButton().triggerClick();
+        testutil::pumpFor (100, &overall);
+        expect (! seq.sendMidiClock.load() && ! live.getClockButton().getToggleState(), "Clock off");
+        expect (readLog().contains ("ui: midi clock off"), "turning Clock off is logged");
+        live.getClockButton().triggerClick();
+        testutil::pumpFor (100, &overall);
+        expect (seq.sendMidiClock.load() && readLog().contains ("ui: midi clock on"), "Clock on again");
+
         // A screenshot of the live controls
         const auto screenshot = testutil::outDir().getChildFile ("live-recording.png");
         screenshot.deleteFile();

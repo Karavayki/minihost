@@ -176,7 +176,8 @@ The **BPM** box takes one decimal place, such as 92.5, typed in; - and + step by
 Plugins get the tempo, the time signature (Beats per bar over 4), the position in beats
 and bars, and whether MiniHost is playing, so tempo-synced delays, LFOs and arpeggiators
 follow the BPM control. Beat 1 is where step 1 starts. The synth also receives MIDI
-Start, Stop and Clock (24 ticks per beat), timed to the sample like the notes. A tempo
+Start, Stop and Clock (24 ticks per beat), timed to the sample like the notes; turn **Clock**
+off in the live panel to stop sending them, and the choice is saved with the session. A tempo
 change takes effect at the start of the next audio block, for the steps, the clock and the
 play head together, so they stay on the same beat. When a pattern sets its own tempo, the
 BPM control changes with it.
