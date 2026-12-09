@@ -128,6 +128,11 @@ Rules:
 - The audio thread never allocates or frees memory, takes a lock, waits, does I/O, logs,
   or calls anything that might. Buffers are sized in `prepareToPlay`. Functions marked
   `MINIHOST_NONBLOCKING` are checked for this at run time (see [Checks](#checks)).
+- One known exception: the graph reserves about 776 bytes of MIDI for each node, so a
+  block with more than about 85 events (for example a 16384-sample block at 300 BPM with
+  1/80 retriggers on every step) makes `StepSequencer::renderPlayer` grow the node's
+  buffer. Block sizes of 2048 or less can't reach it. Notes are never dropped to avoid it.
+  The `rtsan` preset doesn't cover such a block.
 - The audio thread counts what it can't report (dropped notes, invalid samples) in
   atomics. The message thread logs them.
 - Hand-overs between the message thread and the audio thread:

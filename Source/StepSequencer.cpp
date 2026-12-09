@@ -175,6 +175,8 @@ void StepSequencer::renderPlayer (juce::MidiBuffer& midi, int offset, int length
         return;
     rendered.clear();
     player().render (rendered, length, blockTempo, channel);
+    // Known exception to "no allocation on the audio thread": the graph's MIDI buffer holds about
+    // 85 events, and this call grows it for a denser block (see docs/coding-standards.md)
     midi.addEvents (rendered, 0, length, offset);
 }
 
